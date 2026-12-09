@@ -7,27 +7,27 @@ struct SearchIndex: Sendable {
         var name: String
     }
 
-    private var entries: [Entry] = []
     private var byID: [String: Entry] = [:]
 
     mutating func rebuild(_ apps: [AppRecord]) {
-        entries = apps.map { app in
-            var tokens: [String] = [app.name, app.category.title, app.bundleID]
-            tokens.append(contentsOf: app.aliases)
-            let latinName = Self.latin(app.name)
-            tokens.append(latinName)
-            tokens.append(initials(latinName))
-            tokens.append(Self.latin(app.category.title))
-            for alias in app.aliases {
-                tokens.append(Self.latin(alias))
-            }
-            return Entry(
-                bundleID: app.bundleID,
-                haystack: tokens.joined(separator: " ").lowercased(),
-                name: app.name
-            )
+        byID = Dictionary(uniqueKeysWithValues: apps.map { ($0.bundleID, entry(for: $0)) })
+    }
+
+    mutating func update(_ app: AppRecord) {
+        byID[app.bundleID] = entry(for: app)
+    }
+
+    private func entry(for app: AppRecord) -> Entry {
+        var tokens: [String] = [app.name, app.category.title, app.bundleID]
+        tokens.append(contentsOf: app.aliases)
+        let latinName = Self.latin(app.name)
+        tokens.append(latinName)
+        tokens.append(initials(latinName))
+        tokens.append(Self.latin(app.category.title))
+        for alias in app.aliases {
+            tokens.append(Self.latin(alias))
         }
-        byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.bundleID, $0) })
+        return Entry(bundleID: app.bundleID, haystack: tokens.joined(separator: " ").lowercased(), name: app.name)
     }
 
     func ranked(query: String, apps: [AppRecord]) -> [AppRecord] {

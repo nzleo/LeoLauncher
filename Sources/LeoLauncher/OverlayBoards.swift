@@ -1,9 +1,10 @@
 import SwiftUI
 
 struct ColorSpectrumBoard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var groups: [(LogoHue, [AppRecord])]
     var store: LauncherStore
-    @Binding var hoveredID: String?
+
     @Binding var focused: String?
     var jumpToken: Int
     var pulseSection: String?
@@ -25,7 +26,6 @@ struct ColorSpectrumBoard: View {
                                     hue: hue,
                                     apps: apps,
                                     store: store,
-                                    hoveredID: $hoveredID,
                                     emphasized: pulseSection == hue.rawValue,
                                     onLaunch: onLaunch
                                 )
@@ -38,7 +38,7 @@ struct ColorSpectrumBoard: View {
                 }
                 .onChange(of: jumpToken) {
                     guard let id = focused else { return }
-                    withAnimation(.easeOut(duration: 0.22)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                         proxy.scrollTo(id, anchor: .top)
                     }
                 }
@@ -48,10 +48,10 @@ struct ColorSpectrumBoard: View {
 }
 
 struct ColorBand: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var hue: LogoHue
     var apps: [AppRecord]
     var store: LauncherStore
-    @Binding var hoveredID: String?
     var emphasized: Bool
     var onLaunch: (AppRecord) -> Void
     @Environment(\.overlayPalette) private var palette
@@ -77,9 +77,7 @@ struct ColorBand: View {
                 iconSize: store.iconSize,
                 hideNames: store.hideAppNames,
                 selectedID: store.selectedID,
-                hoveredID: hoveredID,
-                onLaunch: onLaunch,
-                onHover: { hoveredID = $0 }
+                onLaunch: onLaunch
             )
         }
         .padding(16)
@@ -103,15 +101,16 @@ struct ColorBand: View {
             .frame(width: 5)
         }
         .shadow(color: hue.tint.opacity(emphasized ? 0.5 : 0), radius: emphasized ? 18 : 0)
-        .scaleEffect(emphasized ? 1.02 : 1)
-        .animation(.spring(duration: 0.28, bounce: 0.18), value: emphasized)
+        .scaleEffect(!reduceMotion && emphasized ? 1.02 : 1)
+        .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.18), value: emphasized)
     }
 }
 
 struct TimeLaneBoard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var groups: [(TimeLane, [AppRecord])]
     var store: LauncherStore
-    @Binding var hoveredID: String?
+
     @Binding var focused: String?
     var jumpToken: Int
     var pulseSection: String?
@@ -133,7 +132,6 @@ struct TimeLaneBoard: View {
                                     lane: pair.0,
                                     apps: pair.1,
                                     store: store,
-                                    hoveredID: $hoveredID,
                                     isLast: index == groups.count - 1,
                                     emphasized: pulseSection == pair.0.id,
                                     onLaunch: onLaunch
@@ -147,7 +145,7 @@ struct TimeLaneBoard: View {
                 }
                 .onChange(of: jumpToken) {
                     guard let id = focused else { return }
-                    withAnimation(.easeOut(duration: 0.22)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                         proxy.scrollTo(id, anchor: .top)
                     }
                 }
@@ -157,10 +155,10 @@ struct TimeLaneBoard: View {
 }
 
 struct TimeLaneSection: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var lane: TimeLane
     var apps: [AppRecord]
     var store: LauncherStore
-    @Binding var hoveredID: String?
     var isLast: Bool
     var emphasized: Bool
     var onLaunch: (AppRecord) -> Void
@@ -216,9 +214,7 @@ struct TimeLaneSection: View {
                             app: app,
                             size: store.iconSize,
                             selected: store.selectedID == app.id,
-                            hovered: hoveredID == app.id,
-                            onLaunch: { onLaunch(app) },
-                            onHover: { hoveredID = $0 ? app.id : nil }
+                            onLaunch: { onLaunch(app) }
                         )
                     }
                 }
@@ -240,27 +236,24 @@ struct TimeLaneSection: View {
             }
         }
         .shadow(color: lane.tint.opacity(emphasized ? 0.4 : 0), radius: emphasized ? 16 : 0)
-        .animation(.spring(duration: 0.28, bounce: 0.18), value: emphasized)
+        .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.18), value: emphasized)
     }
 }
 
 struct TimeAppCell: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var app: AppRecord
     var size: CGFloat
     var selected: Bool
-    var hovered: Bool
+    @State private var hovered = false
     var onLaunch: () -> Void
-    var onHover: (Bool) -> Void
     @Environment(\.overlayPalette) private var palette
 
     var body: some View {
         Button(action: onLaunch) {
             VStack(spacing: 5) {
-                Image(nsImage: IconCache.shared.image(for: app.url, pointSize: size))
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: size, height: size)
-                    .scaleEffect(hovered || selected ? 1.06 : 1)
+                AppIcon(url: app.url, size: size)
+                    .scaleEffect(!reduceMotion && (hovered || selected) ? 1.035 : 1)
                     .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
                 Text(app.name)
                     .font(LeoFont.body(10))
@@ -281,11 +274,12 @@ struct TimeAppCell: View {
                         .fill(Ink.copper.opacity(0.16))
                 }
             }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TileButtonStyle())
         .help("\(app.name) · \(InstallDate.caption(app.installedAt))")
-        .onHover(perform: onHover)
-        .animation(.easeOut(duration: 0.08), value: hovered)
+        .onHover { hovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: hovered)
         .contextMenu {
             Button("打开") { onLaunch() }
             Button("在 Finder 中显示") { LauncherStore.shared.reveal(app) }

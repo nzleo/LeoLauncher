@@ -75,9 +75,7 @@ struct SettingsView: View {
                 Section(category.title) {
                     ForEach(apps) { app in
                         HStack {
-                            Image(nsImage: IconCache.shared.image(for: app.url, pointSize: 24))
-                                .resizable()
-                                .frame(width: 24, height: 24)
+                            AppIcon(url: app.url, size: 24)
                             Text(app.name)
                             Spacer()
                             Text(sourceLabel(app.source))
@@ -110,15 +108,15 @@ struct SettingsView: View {
     private var sync: some View {
         Form {
             LabeledContent("iCloud") {
-                Text(store.iCloudAvailable ? "已登录，分类随 Apple 账号同步" : "未检测到 iCloud 云盘")
+                Text(LauncherProfile.preview ? "试用布局仅保存在本机" : (store.iCloudAvailable ? "已登录，分类随 Apple 账号同步" : "未检测到 iCloud 云盘"))
             }
             LabeledContent("最近同步") {
                 Text(store.lastSyncedAt?.formatted(date: .omitted, time: .standard) ?? "尚未同步")
             }
-            Button("立即同步") {
+            Button(LauncherProfile.preview ? "保存试用布局" : "立即同步") {
                 store.persistNow()
             }
-            Button("从 iCloud 重新加载") {
+            Button(LauncherProfile.preview ? "重新读取试用布局" : "从 iCloud 重新加载") {
                 Task { await store.reloadFromCloud() }
             }
             Button(store.isClassifying ? "正在智能分类…" : "对未知应用重新分类") {
@@ -137,14 +135,14 @@ struct SettingsView: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 72, height: 72)
-            Text("LeoLauncher")
+            Text(LauncherProfile.folder)
                 .font(LeoFont.title(22))
             Text("空间分区启动器")
                 .foregroundStyle(.secondary)
-            Text("版本 1.0.2")
+            Text("版本 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("每个应用只进一个分区。拖一下就能改。iCloud 跟着走。")
+            Text(LauncherProfile.preview ? "试用布局单独保存在本机。" : "每个应用只进一个分区。拖一下就能改。iCloud 跟着走。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -223,7 +221,7 @@ private struct ShortcutsPane: View {
                     }
                 }
 
-                Text("默认主界面 ⌥⇧ Space，搜索 ⌥⌃ Space。点击后按下新组合；录制时会暂时关掉全局快捷键，避免一按就弹出。系统无法区分左/右 Shift，两边都可以。Esc 取消录制。")
+                Text("默认主界面 \(HotKeyCombo.defaultMain.display)，搜索 \(HotKeyCombo.defaultSearch.display)。点击后按下新组合；录制时会暂时关掉全局快捷键，避免一按就弹出。系统无法区分左/右 Shift，两边都可以。Esc 取消录制。")
                     .foregroundStyle(.secondary)
             }
 
@@ -235,8 +233,8 @@ private struct ShortcutsPane: View {
             }
 
             Section("外部触发") {
-                LabeledContent("URL Scheme") { Text("leolauncher://show") }
-                Text("触控板手势可绑定到 leolauncher://show，兼容 BetterTouchTool / TourBox。")
+                LabeledContent("URL Scheme") { Text("\(LauncherProfile.urlScheme)://show") }
+                Text("触控板手势可绑定到 \(LauncherProfile.urlScheme)://show，兼容 BetterTouchTool / TourBox。")
                     .foregroundStyle(.secondary)
             }
         }
