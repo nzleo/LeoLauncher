@@ -55,7 +55,7 @@ enum AppScanner {
                   seenIDs.insert(raw.bundleID.lowercased()).inserted else { continue }
             result.append(raw)
         }
-        return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return result.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
     // Spotlight can find standalone applications installed outside Applications without crawling
@@ -99,26 +99,46 @@ enum AppScanner {
         else { return nil }
 
         let bundleID = bundle.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "path." + url.path
-        let name = (plist["CFBundleDisplayName"] as? String)
-            ?? (plist["CFBundleName"] as? String)
-            ?? url.deletingPathExtension().lastPathComponent
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let dates = try? url.resourceValues(forKeys: [
-            .addedToDirectoryDateKey, .creationDateKey, .contentModificationDateKey
+        let fileName = url.deletingPathExtension().lastPathComponent
+        let originalName = bundleName(in: plist) ?? fileName
+        let values = try? url.resourceValues(forKeys: [
+            .localizedNameKey, .addedToDirectoryDateKey, .creationDateKey, .contentModificationDateKey
         ])
+        // A plain filename can mask a localized InfoPlist name. Foundation reads both
+        // .strings and .loctable, with the target bundle's languages enabled by our Info.plist.
+        let finderName = values?.localizedName.map { name in
+            name.lowercased().hasSuffix(".app") ? String(name.dropLast(4)) : name
+        }
+        let displayName: String
+        if let finderName, !finderName.isEmpty, finderName != fileName {
+            displayName = finderName
+        } else {
+            displayName = bundleName(in: bundle.localizedInfoDictionary) ?? originalName
+        }
         return RawApp(
             bundleID: bundleID,
-            name: trimmed,
+            originalName: originalName,
+            displayName: displayName,
             url: url,
             systemCategory: plist["LSApplicationCategoryType"] as? String,
-            installedAt: dates?.addedToDirectoryDate ?? dates?.creationDate ?? dates?.contentModificationDate ?? .distantPast
+            installedAt: values?.addedToDirectoryDate ?? values?.creationDate ?? values?.contentModificationDate ?? .distantPast
         )
+    }
+
+    private static func bundleName(in info: [String: Any]?) -> String? {
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            if let value = info?[key] as? String {
+                let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return name }
+            }
+        }
+        return nil
     }
 
     struct RawApp: Sendable {
         var bundleID: String
-        var name: String
+        var originalName: String
+        var displayName: String
         var url: URL
         var systemCategory: String?
         var installedAt: Date
