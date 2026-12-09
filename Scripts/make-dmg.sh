@@ -21,6 +21,9 @@ VOL_NAME="LeoLauncher"
 if [[ "${1:-}" == "--preview" ]]; then
     APP_NAME="LeoLauncher Preview"
     VOL_NAME="$APP_NAME"
+elif [[ "${1:-}" == "--navigation-preview" ]]; then
+    APP_NAME="LeoLauncher Navigation Preview"
+    VOL_NAME="$APP_NAME"
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -45,7 +48,14 @@ trap 'rm -rf "$STAGE"' EXIT
 PAYLOAD="$STAGE/payload"
 mkdir -p "$PAYLOAD"
 cp -R "$APP_SRC" "$PAYLOAD/"
-if [[ "$APP_NAME" == "LeoLauncher Preview" ]]; then
+if [[ "$APP_NAME" == "LeoLauncher Navigation Preview" ]]; then
+    cat > "$PAYLOAD/试用说明.txt" <<'GUIDE'
+打开 LeoLauncher Navigation Preview.app 即可试用。此版本使用独立的本机设置和图标缓存。
+主界面：Control + Option + Shift + 空格。也可运行 open 'leolauncher-navigation-preview://show'。
+单击空白或按一次 Esc 收起。设置 → 分类 → 查看所有应用（含已隐藏）可以检查完整清单。
+需要 macOS 14 或更高。此本地构建使用临时签名。
+GUIDE
+elif [[ "$APP_NAME" == "LeoLauncher Preview" ]]; then
     cat > "$PAYLOAD/试用说明.txt" <<'GUIDE'
 直接双击 LeoLauncher Preview.app，或先把它复制到你自己的文件夹再打开。
 试用版首次启动时读取已有布局的副本，之后写入“应用程序支持/LeoLauncher Preview”。

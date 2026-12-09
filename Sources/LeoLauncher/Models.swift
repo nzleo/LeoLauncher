@@ -157,7 +157,7 @@ struct PersistedState: Codable, Equatable, Sendable {
         updatedAt: Date(),
         overrides: [:],
         hiddenBundleIDs: [],
-        showObscureSystemApps: false,
+        showObscureSystemApps: true,
         hideAppNames: false,
         iconSize: 56,
         categoryOrder: AppCategory.boardOrder.map(\.rawValue),

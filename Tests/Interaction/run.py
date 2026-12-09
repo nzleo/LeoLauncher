@@ -1,5 +1,5 @@
 """Run in a logged-in Mac session: python3 Tests/Interaction/run.py [v1.0.3|working] [app count].
-Only one disposable .app has an executable. All synthetic input is posted to the probe window.
+Only the designated disposable target is launched successfully. All synthetic input is posted to the probe window.
 Set SDKROOT to select an installed SDK. LEO_PROBE_ARCH=x86_64 builds the Intel test executable.
 LEO_REDUCE_MOTION=1 overrides the probe environment only. LEO_PROBE_IMAGE=1 saves its panel image.
 LEO_CROSS_DROP=1 moves the target between two categories. Probe and logs stay in the printed temporary directory.
@@ -43,15 +43,19 @@ def info(bundle, name, identifier, **extra):
 
 for i in reversed(range(count)):
     name = "目标%03d" % i
-    bundle = fixtures / (name + ".app")
+    folder = fixtures / "Vendor/Suite/Tools" if i == count - 1 and revision == "working" else fixtures
+    bundle = folder / (name + ".app")
     info(bundle, name, bundle_prefix + ".item" + str(i) + {0: ".onlytarget", 1: ".onlybroken"}.get(i, ""),
          LSApplicationCategoryType="public.app-category.utilities", LSUIElement=True)
+    binary = bundle / "Contents/MacOS/Probe"
+    binary.parent.mkdir()
     if i == 0:
-        binary = bundle / "Contents/MacOS/Probe"
-        binary.parent.mkdir()
         subprocess.run(["clang", "-fobjc-arc", "-framework", "AppKit", str(tests / "Target.m"),
                         "-o", binary], check=True)
         subprocess.run(["codesign", "-s", "-", str(bundle)], check=True)
+
+    else:
+        binary.symlink_to("/usr/bin/true")
 
 def replace(file, before, after):
     path = src / file
@@ -67,8 +71,14 @@ start = s.index("    static var scanRoots:")
 end = s.index("    static func scan()", start)
 p.write_text(s[:start] + "    static var scanRoots: [URL] { [Probe.root.appendingPathComponent(\"Fixtures\")] }\n"
              + "    static var watchedRoots: [URL] { [] }\n" + s[end:])
-replace("AppScanner.swift", "if selfURL.pathExtension", "if false, selfURL.pathExtension")
-replace("AppScanner.swift", "var seen = Set<String>()", 'Probe.trace("scan", Thread.isMainThread ? "main" : "worker"); var seen = Set<String>()')
+if "indexedApplications()" in s:
+    source = p.read_text()
+    a = source.index("    static func scan()")
+    b = source.index("    static func scan(roots:", a)
+    p.write_text(source[:a] + '    static func scan() -> [RawApp] { Probe.trace("scan", Thread.isMainThread ? "main" : "worker"); return scan(roots: scanRoots, additional: []) }\n' + source[b:])
+else:
+    replace("AppScanner.swift", "if selfURL.pathExtension", "if false, selfURL.pathExtension")
+    replace("AppScanner.swift", "var seen = Set<String>()", 'Probe.trace("scan", Thread.isMainThread ? "main" : "worker"); var seen = Set<String>()')
 p = src / "CloudStore.swift"
 s = p.read_text()
 start = s.index("    func load()")
@@ -95,8 +105,8 @@ replace("OverlayView.swift", "Text(category.title)\n                    .font", 
 replace("OverlayView.swift", ".accessibilityLabel(help)", '.accessibilityLabel(help)\n            .background(ProbeMarker(name: help).allowsHitTesting(false))')
 replace("OverlayView.swift", ".help(item.title)", '.help(item.title)\n                            .background(ProbeMarker(name: "index-" + item.title).allowsHitTesting(false))')
 replace("OverlayView.swift", "focusedSection = id", 'Probe.trace("jump", id)\n        focusedSection = id')
-replace("OverlayView.swift", ".accessibilityLabel(app.name)", ".accessibilityLabel(app.name)\n        .background(Group { if app.name == \"目标000\" || app.name == \"目标001\" { ProbeMarker(name: app.name) } }.allowsHitTesting(false))")
-replace("OverlayBoards.swift", '.help("\\(app.name) ·', '.background(Group { if app.name == \"目标000\" || app.name == \"目标001\" { ProbeMarker(name: app.name) } }.allowsHitTesting(false))\n        .help("\\(app.name) ·')
+replace("OverlayView.swift", ".accessibilityLabel(app.name)", ".accessibilityLabel(app.name)\n        .background(Group { if Probe.markAll || app.name == \"目标000\" || app.name == \"目标001\" { ProbeMarker(name: app.name) } }.allowsHitTesting(false))")
+replace("OverlayBoards.swift", '.help("\\(app.name) ·', '.background(Group { if Probe.markAll || app.name == \"目标000\" || app.name == \"目标001\" { ProbeMarker(name: app.name) } }.allowsHitTesting(false))\n        .help("\\(app.name) ·')
 p = src / "LeoLauncherApp.swift"
 p.write_text(p.read_text().replace("@main\n", ""))
 shutil.copy(tests / "Probe.swift", src)
@@ -139,5 +149,6 @@ if result.returncode:
 cases = read_cases(events)
 report(cases)
 if revision == "working":
+    assert cases["board"]["discovered"][0][1] == str(count)
     check(cases, reduced_motion=os.environ.get("LEO_REDUCE_MOTION") == "1")
     print("Interaction checks passed.")

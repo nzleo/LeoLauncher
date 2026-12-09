@@ -23,6 +23,7 @@ struct ColorSpectrumBoard: View {
                         VStack(spacing: 12) {
                             ForEach(groups, id: \.0) { hue, apps in
                                 ColorBand(
+                                    onDismiss: onDismiss,
                                     hue: hue,
                                     apps: apps,
                                     store: store,
@@ -48,6 +49,7 @@ struct ColorSpectrumBoard: View {
 }
 
 struct ColorBand: View {
+    var onDismiss: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var hue: LogoHue
     var apps: [AppRecord]
@@ -71,6 +73,7 @@ struct ColorBand: View {
                     .foregroundStyle(palette.mute)
                 Spacer(minLength: 0)
             }
+            .allowsHitTesting(false)
 
             IconFlow(
                 apps: apps,
@@ -85,10 +88,13 @@ struct ColorBand: View {
         .background {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(hue.tint.opacity(emphasized ? 0.28 : 0.16))
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onDismiss)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(hue.tint.opacity(emphasized ? 0.95 : 0.38), lineWidth: emphasized ? 1.8 : 1)
+                .allowsHitTesting(false)
         }
         .overlay(alignment: .leading) {
             UnevenRoundedRectangle(
@@ -99,6 +105,7 @@ struct ColorBand: View {
             )
             .fill(hue.tint)
             .frame(width: 5)
+            .allowsHitTesting(false)
         }
         .shadow(color: hue.tint.opacity(emphasized ? 0.5 : 0), radius: emphasized ? 18 : 0)
         .scaleEffect(!reduceMotion && emphasized ? 1.02 : 1)
@@ -189,6 +196,7 @@ struct TimeLaneSection: View {
             }
             .frame(width: 11)
             .padding(.top, 6)
+            .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -203,6 +211,7 @@ struct TimeLaneSection: View {
                         .font(LeoFont.mono(11))
                         .foregroundStyle(palette.mute)
                 }
+                .allowsHitTesting(false)
 
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: store.iconSize + 36), spacing: 10)],
@@ -227,12 +236,14 @@ struct TimeLaneSection: View {
             if emphasized {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(lane.tint.opacity(0.14))
+                    .allowsHitTesting(false)
             }
         }
         .overlay {
             if emphasized {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(lane.tint.opacity(0.8), lineWidth: 1.4)
+                    .allowsHitTesting(false)
             }
         }
         .shadow(color: lane.tint.opacity(emphasized ? 0.4 : 0), radius: emphasized ? 16 : 0)

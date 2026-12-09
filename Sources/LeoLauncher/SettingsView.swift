@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @Bindable var store: LauncherStore
 
+    @State private var includeHidden = false
+
     var body: some View {
         TabView {
             general.tabItem { Label("通用", systemImage: "gear") }
@@ -71,12 +73,16 @@ struct SettingsView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
-            ForEach(store.grouped, id: \.0) { category, apps in
+            Toggle("查看所有应用（含已隐藏）", isOn: $includeHidden)
+            ForEach(includeHidden ? store.groups(for: store.apps) : store.grouped, id: \.0) { category, apps in
                 Section(category.title) {
                     ForEach(apps) { app in
                         HStack {
                             AppIcon(url: app.url, size: 24)
                             Text(app.name)
+                            if includeHidden, store.state.hiddenBundleIDs.contains(app.bundleID) {
+                                Text("已隐藏").font(.caption).foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Text(sourceLabel(app.source))
                                 .font(.caption)
@@ -86,12 +92,16 @@ struct SettingsView: View {
                             ForEach(AppCategory.boardOrder) { item in
                                 Button(item.title) { store.reassign(app, to: item) }
                             }
-                            Button("隐藏", role: .destructive) { store.hideApp(app) }
+                            if store.state.hiddenBundleIDs.contains(app.bundleID) {
+                                Button("恢复显示") { store.unhide(app.bundleID) }
+                            } else {
+                                Button("隐藏", role: .destructive) { store.hideApp(app) }
+                            }
                         }
                     }
                 }
             }
-            if !store.state.hiddenBundleIDs.isEmpty {
+            if !includeHidden && !store.state.hiddenBundleIDs.isEmpty {
                 Section("已隐藏") {
                     ForEach(store.state.hiddenBundleIDs, id: \.self) { id in
                         HStack {

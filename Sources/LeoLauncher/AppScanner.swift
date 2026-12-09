@@ -1,120 +1,118 @@
 import AppKit
+import CoreServices
 import Foundation
+import UniformTypeIdentifiers
 
 enum AppScanner {
     static var scanRoots: [URL] {
         [
             URL(fileURLWithPath: "/Applications"),
             URL(fileURLWithPath: "/System/Applications"),
-            URL(fileURLWithPath: "/System/Applications/Utilities"),
+            URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications"),
+            URL(fileURLWithPath: "/System/Library/CoreServices/Applications"),
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
         ]
     }
 
-    static var watchedRoots: [URL] {
-        [
-            URL(fileURLWithPath: "/Applications"),
-            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
-            URL(fileURLWithPath: "/System/Applications")
-        ]
-    }
+    static var watchedRoots: [URL] { scanRoots }
 
     static func scan() -> [RawApp] {
-        var seen = Set<String>()
-        var result: [RawApp] = []
+        let handlerTypes: [UTType] = [.folder, .html, .pdf, .image, .plainText, .zip]
+        let handlers = handlerTypes.flatMap { NSWorkspace.shared.urlsForApplications(toOpen: $0) }
+        return scan(roots: scanRoots, additional: [Bundle.main.bundleURL] + handlers + indexedApplications())
+    }
 
-        for root in scanRoots {
-            collectApps(in: root, depth: 0, maxDepth: 1, seen: &seen, into: &result)
-        }
-
-        let selfURL = Bundle.main.bundleURL.resolvingSymlinksInPath()
-        if selfURL.pathExtension == "app", let raw = inspect(selfURL) {
-            let key = raw.bundleID.isEmpty ? raw.url.path : raw.bundleID
-            if !seen.contains(key) {
-                result.append(raw)
+    static func scan(roots: [URL], additional: [URL]) -> [RawApp] {
+        var candidates: [URL] = []
+        let keys: Set<URLResourceKey> = [.isPackageKey, .isAliasFileKey, .isSymbolicLinkKey]
+        let fm = FileManager.default
+        for root in roots {
+            guard let entries = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys),
+                                               options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+            for case let url as URL in entries {
+                let values = try? url.resourceValues(forKeys: keys)
+                if url.pathExtension.lowercased() == "app" {
+                    entries.skipDescendants()
+                    candidates.append(url)
+                } else if values?.isAliasFile == true || values?.isSymbolicLink == true {
+                    candidates.append(url)
+                }
             }
         }
-
+        // Prefer Applications-folder installations over indexed copies and mounted previews.
+        var seenPaths = Set<String>()
+        var seenIDs = Set<String>()
+        var result: [RawApp] = []
+        for candidate in candidates.sorted(by: { $0.path < $1.path }) + additional {
+            var url = candidate.resolvingSymlinksInPath()
+            if (try? url.resourceValues(forKeys: [.isAliasFileKey]))?.isAliasFile == true {
+                guard let target = try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]) else { continue }
+                url = target
+            }
+            url = url.resolvingSymlinksInPath().standardizedFileURL
+            guard url.pathExtension.lowercased() == "app", seenPaths.insert(url.path).inserted,
+                  !insidePackage(url), let raw = inspect(url),
+                  seenIDs.insert(raw.bundleID.lowercased()).inserted else { continue }
+            result.append(raw)
+        }
         return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private static func collectApps(
-        in directory: URL,
-        depth: Int,
-        maxDepth: Int,
-        seen: inout Set<String>,
-        into result: inout [RawApp]
-    ) {
-        guard let items = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [
-                .isApplicationKey,
-                .isDirectoryKey,
-                .isPackageKey,
-                .addedToDirectoryDateKey,
-                .creationDateKey,
-                .contentModificationDateKey
-            ],
-            options: [.skipsHiddenFiles]
-        ) else { return }
+    // Spotlight can find standalone applications installed outside Applications without crawling
+    // the user's home or external disks. The installation roots still work with indexing disabled.
+    private static func indexedApplications() -> [URL] {
+        guard let query = MDQueryCreate(nil, "kMDItemContentType == 'com.apple.application-bundle'" as CFString, nil, nil) else { return [] }
+        MDQuerySetSearchScope(query, [kMDQueryScopeComputerIndexed] as CFArray, 0)
+        guard MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue)) else { return [] }
+        let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library").path
+        return (0..<MDQueryGetResultCount(query)).compactMap { index in
+            guard let result = MDQueryGetResultAtIndex(query, index) else { return nil }
+            let item = Unmanaged<MDItem>.fromOpaque(result).takeUnretainedValue()
+            guard let value = MDItemCopyAttribute(item, kMDItemPath) as? String else { return nil }
+            // The System Library also indexes internal UI services; its user-facing
+            // Applications directories are walked above. Ignore caches and developer output.
+            guard !value.hasPrefix("/System/Library/"), !value.hasPrefix("/System/Volumes/"),
+                  !value.hasPrefix(library + "/Caches/"), !value.hasPrefix(library + "/Developer/"),
+                  !value.hasPrefix("/Library/Apple/System/") else { return nil }
+            let url = URL(fileURLWithPath: value)
+            guard !url.pathComponents.contains(where: { $0.hasPrefix(".") }) else { return nil }
+            return url
+        }.sorted { $0.path < $1.path }
+    }
 
-        for url in items {
-            if url.pathExtension == "app" {
-                let resolved = url.resolvingSymlinksInPath()
-                guard let raw = inspect(resolved) else { continue }
-                if Catalog.skipBundlePrefixes.contains(where: { raw.bundleID.hasPrefix($0) }) {
-                    continue
-                }
-                let key = raw.bundleID.isEmpty ? raw.url.path : raw.bundleID
-                if seen.contains(key) { continue }
-                seen.insert(key)
-                result.append(raw)
-                continue
-            }
-
-            guard depth < maxDepth else { continue }
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-            if values?.isDirectory == true, values?.isPackage != true {
-                collectApps(in: url, depth: depth + 1, maxDepth: maxDepth, seen: &seen, into: &result)
-            }
+    private static func insidePackage(_ url: URL) -> Bool {
+        var parent = url.deletingLastPathComponent()
+        while parent.path != "/" && !parent.path.isEmpty {
+            if (try? parent.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true { return true }
+            parent.deleteLastPathComponent()
         }
+        return false
     }
 
     static func inspect(_ url: URL) -> RawApp? {
-        let infoPlist = url.appendingPathComponent("Contents/Info.plist")
-        guard FileManager.default.fileExists(atPath: infoPlist.path) else { return nil }
+        guard let bundle = Bundle(url: url), let plist = bundle.infoDictionary,
+              (plist["CFBundlePackageType"] as? String ?? "APPL") == "APPL",
+              (plist["LSBackgroundOnly"] as? NSNumber)?.boolValue != true,
+              let exe = bundle.executableURL,
+              (try? exe.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+              FileManager.default.isExecutableFile(atPath: exe.path)
+        else { return nil }
 
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-        guard values?.isDirectory == true || values?.isPackage == true || url.pathExtension == "app" else { return nil }
-
-        let bundle = Bundle(url: url)
-        let plist = bundle?.infoDictionary
-        let bundleID = bundle?.bundleIdentifier
-            ?? (plist?["CFBundleIdentifier"] as? String)
-            ?? ""
-        let name = (plist?["CFBundleDisplayName"] as? String)
-            ?? (plist?["CFBundleName"] as? String)
+        let bundleID = bundle.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "path." + url.path
+        let name = (plist["CFBundleDisplayName"] as? String)
+            ?? (plist["CFBundleName"] as? String)
             ?? url.deletingPathExtension().lastPathComponent
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if trimmed.lowercased().contains("uninstaller") { return nil }
-
         let dates = try? url.resourceValues(forKeys: [
-            .addedToDirectoryDateKey,
-            .creationDateKey,
-            .contentModificationDateKey
+            .addedToDirectoryDateKey, .creationDateKey, .contentModificationDateKey
         ])
-        let installedAt = dates?.addedToDirectoryDate
-            ?? dates?.creationDate
-            ?? dates?.contentModificationDate
-            ?? Date.distantPast
-
         return RawApp(
-            bundleID: bundleID.isEmpty ? "path.\(url.path.hashValue)" : bundleID,
+            bundleID: bundleID,
             name: trimmed,
             url: url,
-            systemCategory: plist?["LSApplicationCategoryType"] as? String,
-            installedAt: installedAt
+            systemCategory: plist["LSApplicationCategoryType"] as? String,
+            installedAt: dates?.addedToDirectoryDate ?? dates?.creationDate ?? dates?.contentModificationDate ?? .distantPast
         )
     }
 

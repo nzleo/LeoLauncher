@@ -24,6 +24,7 @@ enum Probe {
         Task { @MainActor in completions += 1 }
     }
 
+    @MainActor static var markAll = false
     static let crossDrop = ProcessInfo.processInfo.environment["LEO_CROSS_DROP"] == "1"
     @MainActor static var enteredDropTarget = false
     @MainActor static var didDrop = false
@@ -51,6 +52,10 @@ enum Probe {
         trace("boot-begin")
         await store.boot()
         trace("boot-return", String(store.apps.count))
+        // The app disappears after indexing, as can happen between a rescan and a launch.
+        if let broken = store.apps.first(where: { $0.name == "目标001" }) {
+            try? FileManager.default.removeItem(at: broken.url.appendingPathComponent("Contents/MacOS/Probe"))
+        }
         let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .keyDown]) { event in
             trace("delivered", String(describing: event.type))
             return event
@@ -222,11 +227,12 @@ enum Probe {
             trace("typed", store.query)
             key(53, "\u{1b}")
             await settle(120)
-            trace("escape-cleared", String(store.query.isEmpty && store.isVisible))
+            trace("first-escape-hidden", String(!store.isVisible))
             key(53, "\u{1b}")
             await settle(120)
             trace("escape-hidden", String(!store.isVisible))
         }
+        await checkBoard(overlay: overlay, store: store)
         trace("case", "rapid-reopen")
         overlay.show()
         overlay.hide()
@@ -244,4 +250,134 @@ enum Probe {
         trace("end")
         NSApp.terminate(nil)
     }
+    @MainActor
+    static func checkBoard(overlay: OverlayController, store: LauncherStore) async {
+        trace("case", "board")
+        guard let panel = NSApp.windows.compactMap({ $0 as? OverlayPanel }).first,
+              let content = panel.contentView else { return }
+        func settle() async { try? await Task.sleep(for: .milliseconds(160)) }
+        func descendants(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(descendants)
+        }
+        func markers(_ prefix: String) -> [NSView] {
+            descendants(content).filter {
+                $0.identifier?.rawValue.hasPrefix("probe-" + prefix) == true && !$0.visibleRect.isEmpty
+            }
+        }
+        func mouse(_ type: NSEvent.EventType, at point: CGPoint) {
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                                           context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+            NSApp.postEvent(event, atStart: false)
+        }
+        func tap(_ point: CGPoint) async {
+            mouse(.leftMouseDown, at: point)
+            await settle()
+            mouse(.leftMouseUp, at: point)
+            await settle()
+        }
+        func wheel(_ target: NSView, x: Int32, y: Int32) {
+            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0)!
+            target.scrollWheel(with: NSEvent(cgEvent: cg)!)
+        }
+        markAll = true
+        store.launchError = nil
+        store.state.lastOpened = [:]
+        store.state.sortMode = SortMode.function.rawValue
+        let expected = Set(store.apps.map { "probe-" + $0.name })
+        for index in store.apps.indices {
+            store.apps[index].category = AppCategory.boardOrder[index % AppCategory.boardOrder.count]
+        }
+        overlay.show()
+        panel.setContentSize(NSSize(width: 760, height: 600))
+        await settle()
+        let indexes = markers("index-")
+        if let first = indexes.first {
+            let start = first.convert(first.bounds, to: nil).midX
+            wheel(first, x: -280, y: 0)
+            await settle()
+            let end = first.convert(first.bounds, to: nil).midX
+            trace("index-shift", String(format: "%.1f", end - start))
+            trace("visible-indexes", String(markers("index-").count))
+        }
+        var found: Set<String> = []
+        if let scroll = markers("目标").first?.enclosingScrollView {
+            let initial = scroll.contentView.bounds.minY
+            for _ in 0..<(expected.count + 2) {
+                found.formUnion(markers("目标").compactMap { $0.identifier?.rawValue })
+                let before = scroll.contentView.bounds.minY
+                wheel(scroll, x: 0, y: -220)
+                await settle()
+                if abs(scroll.contentView.bounds.minY - before) < 1 { break }
+            }
+            found.formUnion(markers("目标").compactMap { $0.identifier?.rawValue })
+            trace("vertical-travel", String(Double(abs(scroll.contentView.bounds.minY - initial))))
+        }
+        trace("discovered", String(store.apps.count))
+        trace("reachable", String(found.intersection(expected).count))
+        // A single item leaves a gap between its tile and the card edge in all board modes.
+        let allApps = store.apps
+        store.apps = Array(allApps.prefix(1))
+        for mode in [SortMode.function, .color, .time] {
+            store.state.sortMode = mode.rawValue
+            if mode == .color { store.logoHues = [allApps[0].id: .red] }
+            overlay.show()
+            await settle()
+            if let tile = markers("目标").first {
+                let r = tile.convert(tile.bounds, to: nil)
+                await tap(CGPoint(x: r.maxX + 4, y: r.midY))
+            }
+            trace("blank-" + mode.rawValue, String(!store.isVisible))
+        }
+        for query in ["onlytarget", "no-match-at-all"] {
+            overlay.show()
+            store.query = query
+            await settle()
+            let point = CGPoint(x: panel.frame.width * 0.6, y: panel.frame.height * 0.35)
+            await tap(point)
+            trace("blank-search-" + query, String(!store.isVisible))
+        }
+        overlay.show()
+        await settle()
+        await tap(CGPoint(x: 6, y: 4))
+        trace("blank-footer", String(!store.isVisible))
+        overlay.show()
+        await settle()
+        let blank = CGPoint(x: 6, y: 4)
+        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 20, wheel3: 0)!
+        cg.timestamp = UInt64(ProcessInfo.processInfo.systemUptime * 1e9)
+        panel.sendEvent(NSEvent(cgEvent: cg)!)
+        await tap(blank)
+        trace("scroll-tail-visible", String(store.isVisible))
+        await tap(blank)
+        trace("next-blank-closed", String(!store.isVisible))
+        overlay.show()
+        await settle()
+        let outside = NSWindow(contentRect: NSRect(x: panel.frame.maxX + 10, y: panel.frame.minY, width: 20, height: 20),
+                               styleMask: [.borderless], backing: .buffered, defer: false)
+        outside.orderFront(nil)
+        if let event = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: outside.windowNumber,
+                                          context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+            NSApp.postEvent(event, atStart: false)
+        }
+        await settle()
+        trace("outside-closed", String(!store.isVisible))
+        outside.orderOut(nil)
+        var sample = allApps[0]
+        sample.isObscure = true
+        sample.category = .unsorted
+        store.apps = [sample]
+        trace("default-obscure-visible", String(store.grouped.first?.1.first?.id == sample.id))
+        store.state.showObscureSystemApps = false
+        trace("explicit-obscure-filter", String(store.visibleApps.isEmpty))
+        store.state.showObscureSystemApps = true
+        store.hideApp(sample)
+        trace("hidden-excluded", String(store.grouped.isEmpty && store.filtered.isEmpty && store.apps.count == 1))
+        store.unhide(sample.id)
+        trace("restored", String(store.visibleApps.first?.id == sample.id))
+        store.apps = allApps
+        markAll = false
+    }
+
 }
