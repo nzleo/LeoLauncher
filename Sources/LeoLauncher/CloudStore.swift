@@ -17,14 +17,44 @@ actor CloudStore {
     }()
 
     var iCloudAvailable: Bool {
-        FileManager.default.ubiquityIdentityToken != nil
+        LauncherProfile.cloudEnabled
     }
 
     func load() -> PersistedState {
         let urls = [cloudURL(), localURL()].compactMap { $0 }
         let states = urls.compactMap(read)
-        if states.isEmpty { return .default }
-        return states.reduce(PersistedState.default, merge)
+        if let first = states.first { return states.dropFirst().reduce(first, merge) }
+        guard LauncherProfile.preview else { return .default }
+        return seedPreview()
+    }
+
+    // Take a one-time copy. Production directories are only read, never created by a preview.
+    private func seedPreview() -> PersistedState {
+        var sources = [LauncherProfile.support.appendingPathComponent("LeoLauncher", isDirectory: true)]
+        if FileManager.default.ubiquityIdentityToken != nil {
+            sources.append(LauncherProfile.cloudFolder)
+        }
+        let snapshots = sources.compactMap { folder in
+            read(folder.appendingPathComponent("state.json")).map { (folder: folder, state: $0) }
+        }.sorted { $0.state.updatedAt > $1.state.updatedAt }
+        let states = snapshots.map(\.state)
+        var copy = states.first.map { states.dropFirst().reduce($0, merge) } ?? .default
+        copy.mainHotKey = nil
+        copy.searchHotKey = nil
+        copy.launchAtLogin = false
+        if let name = copy.wallpaperFileName, name == URL(fileURLWithPath: name).lastPathComponent {
+            let destination = localURL().deletingLastPathComponent().appendingPathComponent(name)
+            for snapshot in snapshots {
+                let original = snapshot.folder.appendingPathComponent(name)
+                if (try? FileManager.default.copyItem(at: original, to: destination)) != nil {
+                    break
+                }
+            }
+        } else {
+            copy.wallpaperFileName = nil
+        }
+        save(copy)
+        return copy
     }
 
     func save(_ state: PersistedState) {
@@ -76,18 +106,14 @@ actor CloudStore {
     }
 
     func localURL() -> URL {
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("LeoLauncher", isDirectory: true)
+        let root = LauncherProfile.support.appendingPathComponent(LauncherProfile.folder, isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root.appendingPathComponent("state.json")
     }
 
     func cloudURL() -> URL? {
-        let cloudDocs = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/LeoLauncher", isDirectory: true)
-        if FileManager.default.ubiquityIdentityToken == nil {
-            return nil
-        }
+        guard LauncherProfile.cloudEnabled else { return nil }
+        let cloudDocs = LauncherProfile.cloudFolder
         try? FileManager.default.createDirectory(at: cloudDocs, withIntermediateDirectories: true)
         return cloudDocs.appendingPathComponent("state.json")
     }

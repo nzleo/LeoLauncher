@@ -6,10 +6,15 @@ struct HotKeyCombo: Codable, Equatable, Hashable, Sendable {
     var keyCode: UInt32
     var modifiers: UInt32
 
-    /// Option + Shift + Space. Carbon cannot tell left Shift (keyCode 56) from right (60).
-    static let defaultMain = HotKeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | shiftKey))
-    /// Option + Control + Space.
-    static let defaultSearch = HotKeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | controlKey))
+    // The side-by-side preview has its own shortcuts even with the installed launcher running.
+    static let defaultMain = HotKeyCombo(
+        keyCode: UInt32(kVK_Space),
+        modifiers: UInt32(optionKey | shiftKey | (LauncherProfile.preview ? controlKey : 0))
+    )
+    static let defaultSearch = HotKeyCombo(
+        keyCode: UInt32(kVK_Space),
+        modifiers: UInt32(optionKey | controlKey | (LauncherProfile.preview ? shiftKey | cmdKey : 0))
+    )
     /// Pre-1.0.1 factory defaults, used only to migrate users who never customized.
     static let legacyDefaultMain = HotKeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))
     static let legacyDefaultSearch = HotKeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey))

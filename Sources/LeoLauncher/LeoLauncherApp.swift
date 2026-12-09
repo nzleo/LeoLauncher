@@ -6,7 +6,7 @@ struct LeoLauncherApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra("LeoLauncher", systemImage: "square.grid.2x2") {
+        MenuBarExtra(LauncherProfile.folder, systemImage: LauncherProfile.preview ? "square.grid.2x2.fill" : "square.grid.2x2") {
             ShowLauncherMenuButton()
             Button("设置…") {
                 appDelegate.openSettings()
@@ -60,12 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             andEventID: AEEventID(kAEGetURL)
         )
         Task { await LauncherStore.shared.boot() }
+        if LauncherProfile.preview { overlay.show() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if LauncherStore.shared.shouldSuppressReopen {
-            return false
-        }
         overlay.show()
         return false
     }
@@ -75,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openSettings() {
-        overlay.hide(animated: false)
+        overlay.hide()
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
             SettingsWindowController.shared.show()
@@ -83,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func dismissOverlayForHotKeyCapture() {
-        overlay.hide(animated: false)
+        overlay.hide()
     }
 
     @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReplyEvent: NSAppleEventDescriptor) {

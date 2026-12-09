@@ -2,10 +2,12 @@ import AppKit
 import SwiftUI
 
 struct OverlayView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: LauncherStore
     var onDismiss: () -> Void
-    @State private var hoveredID: String?
+
     @State private var dropCategory: AppCategory?
+    @State private var holdingColorLayout = false
     @State private var focusedSection: String?
     @State private var jumpToken = 0
     @State private var pulseSection: String?
@@ -35,7 +37,19 @@ struct OverlayView: View {
                     .padding(.top, 26)
                     .padding(.bottom, 18)
 
-                if store.query.isEmpty {
+                if let message = store.launchError {
+                    HStack {
+                        Image(systemName: "exclamationmark.circle")
+                        Text(message).textSelection(.enabled)
+                        Button("关闭") { store.launchError = nil }
+                    }
+                    .padding(.vertical, 6)
+                    .accessibilityElement(children: .combine)
+                }
+                if store.apps.isEmpty && store.isScanning {
+                    ProgressView("正在读取应用…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if store.query.isEmpty {
                     board
                 } else {
                     searchResults
@@ -58,9 +72,10 @@ struct OverlayView: View {
             searchFocused = true
         }
         .onChange(of: store.isVisible) { _, visible in
-            if visible { searchFocused = true }
+            if visible { searchFocused = true } else { holdingColorLayout = false }
         }
         .onChange(of: store.sortMode) {
+            holdingColorLayout = false
             focusedSection = nil
             pulseSection = nil
         }
@@ -139,21 +154,37 @@ struct OverlayView: View {
         case .function:
             masonryBoard
         case .color:
-            ColorSpectrumBoard(
-                groups: store.colorGroups,
-                store: store,
-                hoveredID: $hoveredID,
-                focused: $focusedSection,
-                jumpToken: jumpToken,
-                pulseSection: pulseSection,
-                onDismiss: onDismiss,
-                onLaunch: store.launch
-            )
+            let groups = store.colorGroups
+            if showingColorFallback {
+                VStack(spacing: 6) {
+                    HStack {
+                        if groups.isEmpty {
+                            ProgressView().controlSize(.small)
+                            Text("正在整理图标颜色…")
+                        } else {
+                            Button("显示颜色分组") { holdingColorLayout = false }
+                        }
+                    }
+                    .font(.callout)
+                    .frame(height: 28)
+                    // Keep the current targets in place until the pointer leaves the grid.
+                    masonryBoard.onHover { holdingColorLayout = $0 }
+                }
+            } else {
+                ColorSpectrumBoard(
+                    groups: groups,
+                    store: store,
+                    focused: $focusedSection,
+                    jumpToken: jumpToken,
+                    pulseSection: pulseSection,
+                    onDismiss: onDismiss,
+                    onLaunch: store.launch
+                )
+            }
         case .time:
             TimeLaneBoard(
                 groups: store.timeGroups,
                 store: store,
-                hoveredID: $hoveredID,
                 focused: $focusedSection,
                 jumpToken: jumpToken,
                 pulseSection: pulseSection,
@@ -186,7 +217,6 @@ struct OverlayView: View {
                                                 category: category,
                                                 apps: apps,
                                                 store: store,
-                                                hoveredID: $hoveredID,
                                                 highlighted: dropCategory == category,
                                                 emphasized: pulseSection == category.rawValue,
                                                 onLaunch: store.launch
@@ -210,7 +240,7 @@ struct OverlayView: View {
                 }
                 .onChange(of: jumpToken) {
                     guard let id = focusedSection else { return }
-                    withAnimation(.easeOut(duration: 0.22)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                         proxy.scrollTo(id, anchor: .top)
                     }
                 }
@@ -250,9 +280,7 @@ struct OverlayView: View {
                         size: store.iconSize,
                         hideName: store.hideAppNames,
                         selected: store.selectedID == app.id,
-                        hovered: hoveredID == app.id,
-                        onLaunch: { store.launch(app) },
-                        onHover: { hoveredID = $0 ? app.id : nil }
+                        onLaunch: { store.launch(app) }
                     )
                 }
                 Spacer(minLength: 0)
@@ -282,9 +310,7 @@ struct OverlayView: View {
                                 size: store.iconSize,
                                 hideName: store.hideAppNames,
                                 selected: store.selectedID == app.id,
-                                hovered: hoveredID == app.id,
-                                onLaunch: { store.launch(app) },
-                                onHover: { hoveredID = $0 ? app.id : nil }
+                                onLaunch: { store.launch(app) }
                             )
                             .contextMenu { appMenu(app) }
                         }
@@ -329,7 +355,7 @@ struct OverlayView: View {
                             .buttonStyle(.plain)
                             .help(item.title)
                             .dropDestination(for: String.self) { items, _ in
-                                guard store.sortMode == .function,
+                                guard store.sortMode == .function || showingColorFallback,
                                       let category = AppCategory(rawValue: item.id) else { return false }
                                 return drop(items, onto: category)
                             }
@@ -364,15 +390,22 @@ struct OverlayView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(1200))
             if pulseSection == id {
-                withAnimation(.easeOut(duration: 0.25)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
                     pulseSection = nil
                 }
             }
         }
     }
 
+    private var showingColorFallback: Bool {
+        store.sortMode == .color && (store.logoHues.isEmpty || holdingColorLayout) && !store.visibleApps.isEmpty
+    }
+
     private var indexItems: [(id: String, title: String, tint: Color)] {
-        switch store.sortMode {
+        if showingColorFallback {
+            return store.grouped.map { ($0.0.rawValue, $0.0.title, $0.0.tint) }
+        }
+        return switch store.sortMode {
         case .function:
             store.grouped.map { ($0.0.rawValue, $0.0.title, $0.0.tint) }
         case .color:
@@ -442,10 +475,10 @@ struct OverlayView: View {
 }
 
 struct CategoryColumn: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var category: AppCategory
     var apps: [AppRecord]
     var store: LauncherStore
-    @Binding var hoveredID: String?
     var highlighted: Bool
     var emphasized: Bool
     var onLaunch: (AppRecord) -> Void
@@ -476,9 +509,7 @@ struct CategoryColumn: View {
                 iconSize: store.iconSize,
                 hideNames: store.hideAppNames,
                 selectedID: store.selectedID,
-                hoveredID: hoveredID,
-                onLaunch: onLaunch,
-                onHover: { hoveredID = $0 }
+                onLaunch: onLaunch
             )
         }
         .padding(16)
@@ -498,8 +529,8 @@ struct CategoryColumn: View {
                 .strokeBorder(lit ? category.tint.opacity(0.95) : palette.panelStroke, lineWidth: lit ? 1.6 : 1)
         }
         .shadow(color: category.tint.opacity(emphasized ? 0.45 : 0), radius: emphasized ? 18 : 0)
-        .scaleEffect(emphasized ? 1.03 : 1)
-        .animation(.spring(duration: 0.28, bounce: 0.18), value: emphasized)
+        .scaleEffect(!reduceMotion && emphasized ? 1.03 : 1)
+        .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.18), value: emphasized)
     }
 }
 
@@ -508,9 +539,7 @@ struct IconFlow: View {
     var iconSize: CGFloat
     var hideNames: Bool
     var selectedID: String?
-    var hoveredID: String?
     var onLaunch: (AppRecord) -> Void
-    var onHover: (String?) -> Void
 
     var body: some View {
         LazyVGrid(
@@ -524,12 +553,9 @@ struct IconFlow: View {
                     size: iconSize,
                     hideName: hideNames,
                     selected: selectedID == app.id,
-                    hovered: hoveredID == app.id,
-                    onLaunch: { onLaunch(app) },
-                    onHover: { onHover($0 ? app.id : nil) }
+                    onLaunch: { onLaunch(app) }
                 )
                 .draggable(app.bundleID)
-                .zIndex(hoveredID == app.id ? 10 : 0)
                 .contextMenu {
                     Button("打开") { onLaunch(app) }
                     Button("在 Finder 中显示") { LauncherStore.shared.reveal(app) }
@@ -551,24 +577,21 @@ struct IconFlow: View {
 }
 
 struct AppTile: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var app: AppRecord
     var size: CGFloat
     var hideName: Bool
     var selected: Bool
-    var hovered: Bool
+    @State private var hovered = false
     var onLaunch: () -> Void
-    var onHover: (Bool) -> Void
     @Environment(\.overlayPalette) private var palette
 
     var body: some View {
         Button(action: onLaunch) {
             VStack(spacing: 5) {
                 ZStack(alignment: .bottom) {
-                    Image(nsImage: IconCache.shared.image(for: app.url, pointSize: size))
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: size, height: size)
-                        .scaleEffect(hovered || selected ? 1.06 : 1)
+                    AppIcon(url: app.url, size: size)
+                        .scaleEffect(!reduceMotion && (hovered || selected) ? 1.035 : 1)
                         .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
                     if hideName, hovered || selected {
                         Text(app.name)
@@ -592,19 +615,20 @@ struct AppTile: View {
                 }
             }
             .padding(5)
-            .padding(.bottom, hideName && (hovered || selected) ? 10 : 0)
+            .padding(.bottom, hideName ? 8 : 0)
             .background {
                 if selected || hovered {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(Ink.copper.opacity(0.18))
                 }
             }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TileButtonStyle())
         .help(app.name)
-        .onHover(perform: onHover)
-        .animation(.easeOut(duration: 0.08), value: hovered)
-        .animation(.easeOut(duration: 0.08), value: selected)
+        .onHover { hovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: hovered)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: selected)
         .accessibilityLabel(app.name)
     }
 }
@@ -634,5 +658,20 @@ struct ChromeButton: View {
             .help(help)
             .accessibilityLabel(help)
             .accessibilityAddTraits(.isButton)
+    }
+}
+
+struct TileButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Ink.copper.opacity(configuration.isPressed ? 0.26 : 0))
+            }
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
+            .animation(reduceMotion || configuration.isPressed ? nil : .easeOut(duration: 0.09),
+                       value: configuration.isPressed)
     }
 }

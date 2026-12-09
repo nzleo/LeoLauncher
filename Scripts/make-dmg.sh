@@ -18,6 +18,10 @@ set -euo pipefail
 
 APP_NAME="LeoLauncher"
 VOL_NAME="LeoLauncher"
+if [[ "${1:-}" == "--preview" ]]; then
+    APP_NAME="LeoLauncher Preview"
+    VOL_NAME="$APP_NAME"
+fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -27,7 +31,7 @@ echo "==> version: ${VERSION}"
 
 echo ""
 echo "=== package app ==="
-"$ROOT_DIR/Scripts/package-app.sh"
+"$ROOT_DIR/Scripts/package-app.sh" "$@"
 
 APP_SRC="$ROOT_DIR/dist/$APP_NAME.app"
 if [[ ! -d "$APP_SRC" ]]; then
@@ -41,6 +45,16 @@ trap 'rm -rf "$STAGE"' EXIT
 PAYLOAD="$STAGE/payload"
 mkdir -p "$PAYLOAD"
 cp -R "$APP_SRC" "$PAYLOAD/"
+if [[ "$APP_NAME" == "LeoLauncher Preview" ]]; then
+    cat > "$PAYLOAD/试用说明.txt" <<'GUIDE'
+直接双击 LeoLauncher Preview.app，或先把它复制到你自己的文件夹再打开。
+试用版首次启动时读取已有布局的副本，之后写入“应用程序支持/LeoLauncher Preview”。
+试用版使用独立的 Bundle ID、缓存和快捷键。原有布局、壁纸和 iCloud 文件继续由正式版管理。
+主界面：Control + Option + Shift + 空格。搜索：Control + Option + Shift + Command + 空格。
+也可在终端运行 open 'leolauncher-preview://show'。退出试用版可使用它自己的菜单栏图标（实心方格）。
+需要 macOS 14 或更高。此本地构建使用临时签名。
+GUIDE
+else
 ln -s /Applications "$PAYLOAD/Applications"
 
 cat > "$PAYLOAD/安装说明.txt" <<GUIDE
@@ -96,12 +110,13 @@ English
 https://nzleo.github.io/LeoLauncher/
 https://github.com/nzleo/LeoLauncher/releases/latest
 GUIDE
+fi
 
 echo ""
 echo "=== create DMG ==="
 DIST_DIR="$ROOT_DIR/dist"
 mkdir -p "$DIST_DIR"
-DMG_PATH="$DIST_DIR/$APP_NAME-$VERSION.dmg"
+DMG_PATH="$DIST_DIR/${APP_NAME// /-}-$VERSION.dmg"
 rm -f "$DMG_PATH"
 
 hdiutil create \
@@ -115,4 +130,4 @@ hdiutil create \
 echo ""
 echo "Created $DMG_PATH"
 echo "Size: $(du -h "$DMG_PATH" | cut -f1)"
-echo "First open needs Gatekeeper allow — see 安装说明.txt"
+echo "First-open guidance is included in the image."

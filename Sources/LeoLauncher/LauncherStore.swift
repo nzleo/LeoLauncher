@@ -15,6 +15,8 @@ final class LauncherStore {
     var state = PersistedState.default
     var iCloudAvailable = false
     var lastSyncedAt: Date?
+    var isScanning = true
+    var launchError: String?
     var isClassifying = false
     var searchIndex = SearchIndex()
     var focusTick = 0
@@ -70,18 +72,21 @@ final class LauncherStore {
     @ObservationIgnored
     var onDismissOverlay: (() -> Void)?
     @ObservationIgnored
-    private var suppressReopenUntil: Date?
+    var onLaunchFailure: (() -> Void)?
+    @ObservationIgnored
+    private var latestLaunch = 0
+    @ObservationIgnored
+    private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var refreshAgain = false
+    @ObservationIgnored
+    private var hueTask: Task<Void, Never>?
     @ObservationIgnored
     private var persistTask: Task<Void, Never>?
     @ObservationIgnored
     private var remoteTask: Task<Void, Never>?
     @ObservationIgnored
     private var folderWatcher: AppFolderWatcher?
-
-    var shouldSuppressReopen: Bool {
-        guard let until = suppressReopenUntil else { return false }
-        return Date() < until
-    }
 
     var iconSize: CGFloat { CGFloat(state.iconSize) }
     var hideAppNames: Bool { state.hideAppNames }
@@ -131,7 +136,8 @@ final class LauncherStore {
     var colorGroups: [(LogoHue, [AppRecord])] {
         var buckets: [LogoHue: [AppRecord]] = [:]
         for app in visibleApps {
-            buckets[logoHues[app.bundleID] ?? .gray, default: []].append(app)
+            guard let hue = logoHues[app.bundleID] else { continue }
+            buckets[hue, default: []].append(app)
         }
         for key in buckets.keys {
             buckets[key]?.sort(by: usageThenName)
@@ -167,7 +173,7 @@ final class LauncherStore {
     }
 
     func boot() async {
-        iCloudAvailable = FileManager.default.ubiquityIdentityToken != nil
+        iCloudAvailable = LauncherProfile.cloudEnabled
         state = await CloudStore.shared.load()
         var migrated = false
         if state.version < 2 {
@@ -191,9 +197,8 @@ final class LauncherStore {
         lastSyncedAt = state.updatedAt
         applyAppearance()
         loadWallpaper()
-        refreshApps()
         startWatchingAppFolders()
-        IconCache.shared.prefetch(urls: visibleApps.map(\.url), pointSize: iconSize)
+        await refreshApps().value
         Task { await self.enrichUnknownApps() }
         applyDockPolicy()
         applyLoginItem()
@@ -213,16 +218,48 @@ final class LauncherStore {
         folderWatcher = watcher
     }
 
-    func refreshApps() {
-        let overrides = state.overrides
+    @discardableResult
+    func refreshApps() -> Task<Void, Never> {
+        if let refreshTask {
+            refreshAgain = true
+            return refreshTask
+        }
+        isScanning = true
+        let task = Task {
+            repeat {
+                refreshAgain = false
+                let overrides = state.overrides
+                let inferences = state.inferences
+                let (records, index) = await Task.detached(priority: .userInitiated) {
+                    Self.indexApps(overrides: overrides, inferences: inferences)
+                }.value
+                if !refreshAgain {
+                    apps = records
+                    searchIndex = index
+                    if selectedID == nil {
+                        selectedID = (query.isEmpty ? recents.first?.id : filtered.first?.id) ?? visibleApps.first?.id
+                    }
+                }
+            } while refreshAgain
+            isScanning = false
+            refreshTask = nil
+            sampleLogoHues()
+        }
+        refreshTask = task
+        return task
+    }
+
+    private nonisolated static func indexApps(
+        overrides: [String: CategoryOverride], inferences: [String: InferredCategory]?
+    ) -> ([AppRecord], SearchIndex) {
         let raw = AppScanner.scan()
-        apps = raw.map { item in
+        let apps = raw.map { item in
             let classified = Classifier.classify(
                 bundleID: item.bundleID,
                 name: item.name,
                 systemCategory: item.systemCategory,
                 override: overrides[item.bundleID],
-                inferred: state.inferences?[item.bundleID]
+                inferred: inferences?[item.bundleID]
             )
             return AppRecord(
                 bundleID: item.bundleID,
@@ -235,20 +272,9 @@ final class LauncherStore {
                 installedAt: item.installedAt
             )
         }
-        searchIndex.rebuild(apps)
-        if selectedID == nil {
-            selectedID = (query.isEmpty ? recents.first?.id : filtered.first?.id) ?? visibleApps.first?.id
-        }
-        sampleLogoHues()
-    }
-
-    func toggle() {
-        isVisible.toggle()
-        if isVisible {
-            query = ""
-            selectedID = recents.first?.id ?? visibleApps.first?.id
-            refreshApps()
-        }
+        var index = SearchIndex()
+        index.rebuild(apps)
+        return (apps, index)
     }
 
     func hide() {
@@ -257,9 +283,7 @@ final class LauncherStore {
     }
 
     func dismissOverlay() {
-        suppressReopenUntil = Date().addingTimeInterval(1.2)
-        hide()
-        onDismissOverlay?()
+        if let onDismissOverlay { onDismissOverlay() } else { hide() }
     }
 
     func clearRecents() {
@@ -269,37 +293,68 @@ final class LauncherStore {
     }
 
     func launch(_ app: AppRecord) {
-        state.launchCounts[app.bundleID, default: 0] += 1
-        state.lastOpened[app.bundleID] = Date()
-        persistSoon()
-        dismissOverlay()
+        // A tile, Return and an accessibility action all consume the same presentation.
+        guard isVisible else { return }
+        latestLaunch += 1
+        let request = latestLaunch
+        let requestedAt = Date()
+        launchError = nil
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        NSWorkspace.shared.openApplication(at: app.url, configuration: configuration) { _, _ in }
+        configuration.createsNewApplicationInstance = false
+        NSWorkspace.shared.openApplication(at: app.url, configuration: configuration) { [weak self] running, error in
+            let failure = error?.localizedDescription ?? (running == nil ? "系统没有返回应用进程" : nil)
+            Task { @MainActor in
+                guard let self else { return }
+                if let failure {
+                    guard self.latestLaunch == request else { return }
+                    self.launchError = "无法打开“\(app.name)”：\(failure)"
+                    self.onLaunchFailure?()
+                    return
+                }
+                self.state.launchCounts[app.bundleID, default: 0] += 1
+                if requestedAt > (self.state.recentsClearedAt ?? .distantPast) {
+                    self.state.lastOpened[app.bundleID] = max(requestedAt, self.state.lastOpened[app.bundleID] ?? .distantPast)
+                }
+                self.persistSoon()
+            }
+        }
+        dismissOverlay()
     }
 
     func reveal(_ app: AppRecord) {
+        latestLaunch += 1
         dismissOverlay()
         NSWorkspace.shared.activateFileViewerSelecting([app.url])
     }
 
     func reassign(_ app: AppRecord, to category: AppCategory) {
         state.overrides[app.bundleID] = CategoryOverride(category: category, updatedAt: Date())
-        refreshApps()
+        updateClassification(app, category: category, source: .user)
         persistSoon()
+    }
+
+    private func updateClassification(_ app: AppRecord, category: AppCategory, source: ClassificationSource) {
+        if refreshTask != nil { refreshAgain = true }
+        guard let index = apps.firstIndex(where: { $0.id == app.id }) else { return }
+        var updated = apps[index]
+        guard updated.category != category || updated.source != source else { return }
+        updated.category = category
+        updated.source = source
+        apps[index] = updated
+        searchIndex.update(updated)
     }
 
     func hideApp(_ app: AppRecord) {
         if !state.hiddenBundleIDs.contains(app.bundleID) {
             state.hiddenBundleIDs.append(app.bundleID)
         }
-        refreshApps()
         persistSoon()
     }
 
     func unhide(_ bundleID: String) {
         state.hiddenBundleIDs.removeAll { $0 == bundleID }
-        refreshApps()
+        sampleLogoHues()
         persistSoon()
     }
 
@@ -333,7 +388,7 @@ final class LauncherStore {
 
     func updateShowObscure(_ value: Bool) {
         state.showObscureSystemApps = value
-        refreshApps()
+        sampleLogoHues()
         persistSoon()
     }
 
@@ -357,6 +412,7 @@ final class LauncherStore {
 
     func updateSortMode(_ mode: SortMode) {
         state.sortMode = mode.rawValue
+        sampleLogoHues()
         persistSoon()
     }
 
@@ -502,7 +558,7 @@ final class LauncherStore {
             await CloudStore.shared.save(snapshot)
         }
         lastSyncedAt = Date()
-        iCloudAvailable = FileManager.default.ubiquityIdentityToken != nil
+        iCloudAvailable = LauncherProfile.cloudEnabled
     }
 
     func reloadFromCloud() async {
@@ -541,25 +597,23 @@ final class LauncherStore {
             if let genre = await ITunesLookup.genre(for: app.name),
                let category = Classifier.mapITunesGenre(genre),
                category != .unsorted {
-                await MainActor.run {
-                    var inferences = self.state.inferences ?? [:]
-                    inferences[app.bundleID] = InferredCategory(category: category, source: .itunes, updatedAt: Date())
-                    self.state.inferences = inferences
-                    self.refreshApps()
-                }
+                applyInference(app, category: category, source: .itunes)
                 continue
             }
             if let category = await LanguageClassifier.classify(name: app.name, bundleID: app.bundleID),
                category != .unsorted {
-                await MainActor.run {
-                    var inferences = self.state.inferences ?? [:]
-                    inferences[app.bundleID] = InferredCategory(category: category, source: .model, updatedAt: Date())
-                    self.state.inferences = inferences
-                    self.refreshApps()
-                }
+                applyInference(app, category: category, source: .model)
             }
         }
         await MainActor.run { self.persistNow() }
+    }
+
+    private func applyInference(_ app: AppRecord, category: AppCategory, source: ClassificationSource) {
+        // A manual drop may have happened while the lookup was in flight.
+        guard state.overrides[app.bundleID] == nil else { return }
+        state.inferences = state.inferences ?? [:]
+        state.inferences?[app.bundleID] = InferredCategory(category: category, source: source, updatedAt: Date())
+        updateClassification(app, category: category, source: source)
     }
 
     private func resolvedCategoryOrder() -> [AppCategory] {
@@ -594,17 +648,16 @@ final class LauncherStore {
     }
 
     private func sampleLogoHues() {
-        let jobs = visibleApps.compactMap { app -> (String, URL)? in
-            logoHues[app.bundleID] == nil ? (app.bundleID, app.url) : nil
-        }
+        guard hueTask == nil else { return }
+        let jobs = visibleApps.filter { logoHues[$0.bundleID] == nil }
         guard !jobs.isEmpty else { return }
-        Task { @MainActor in
-            for job in jobs {
-                if Task.isCancelled { return }
-                let image = IconCache.shared.image(for: job.1, pointSize: 64)
-                logoHues[job.0] = IconColorSampler.hue(in: image)
-                await Task.yield()
-            }
+        let size = iconSize
+        hueTask = Task(priority: .utility) {
+            let sampled = await IconLoader.shared.hues(for: jobs, pointSize: size)
+            logoHues.merge(sampled) { _, new in new }
+            hueTask = nil
+            // Another scan or visibility change may have added apps while this batch ran.
+            sampleLogoHues()
         }
     }
 
@@ -663,13 +716,11 @@ final class LauncherStore {
 
     private func wallpaperURLs(name: String) -> [URL] {
         var urls: [URL] = []
-        let local = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("LeoLauncher", isDirectory: true)
+        let local = LauncherProfile.support.appendingPathComponent(LauncherProfile.folder, isDirectory: true)
             .appendingPathComponent(name)
         urls.append(local)
-        if FileManager.default.ubiquityIdentityToken != nil {
-            let cloud = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/LeoLauncher/\(name)")
+        if LauncherProfile.cloudEnabled {
+            let cloud = LauncherProfile.cloudFolder.appendingPathComponent(name)
             urls.append(cloud)
         }
         return urls

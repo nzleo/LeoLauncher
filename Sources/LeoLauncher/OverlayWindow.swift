@@ -1,5 +1,4 @@
 import AppKit
-import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -7,11 +6,18 @@ final class OverlayController {
     private var panel: OverlayPanel?
     private var store: LauncherStore?
     private var presentationID = 0
+    private var dismissedForLaunch: Int?
 
     func bind(store: LauncherStore) {
         self.store = store
         store.onDismissOverlay = { [weak self] in
-            self?.hide(animated: false)
+            guard let self else { return }
+            self.hide()
+            self.dismissedForLaunch = self.presentationID
+        }
+        store.onLaunchFailure = { [weak self] in
+            guard let self, self.dismissedForLaunch == self.presentationID else { return }
+            self.show()
         }
         if panel == nil {
             let panel = OverlayPanel()
@@ -19,6 +25,7 @@ final class OverlayController {
                 self?.hide()
             }
             let hosting = NSHostingView(rootView: root)
+            hosting.sizingOptions = []
             hosting.autoresizingMask = [.width, .height]
             hosting.wantsLayer = true
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
@@ -31,8 +38,7 @@ final class OverlayController {
     }
 
     func toggle(focusSearch: Bool = false) {
-        guard let panel else { return }
-        if panel.isVisible {
+        if store?.isVisible == true {
             hide()
         } else {
             show(focusSearch: focusSearch)
@@ -43,50 +49,28 @@ final class OverlayController {
         guard let panel, let screen = screenForMouse() else { return }
         presentationID += 1
         let token = presentationID
-        store?.refreshApps()
         store?.isVisible = true
         store?.rotateQuote()
-        store?.requestSearchFocus()
         store?.screenInsets = ScreenChromeInsets.matching(screen)
-        panel.setFrame(screen.frame, display: true)
-        panel.contentView?.frame = NSRect(origin: .zero, size: screen.frame.size)
-        panel.level = OverlayPanel.overlayLevel
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()
-        panel.makeKey()
-        NSApp.activate(ignoringOtherApps: true)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.12
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().alphaValue = 1
+        if panel.frame != screen.frame {
+            panel.setFrame(screen.frame, display: false)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self, self.presentationID == token, self.store?.isVisible == true else { return }
-            self.store?.requestSearchFocus()
-            self.panel?.makeKey()
+        panel.level = OverlayPanel.overlayLevel
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+        store?.requestSearchFocus()
+        DispatchQueue.main.async { [weak self, weak panel] in
+            guard let self, self.presentationID == token, self.store?.isVisible == true,
+                  let panel, panel.isKeyWindow, NSEvent.pressedMouseButtons == 0 else { return }
+            panel.focusSearchField()
         }
     }
 
-    func hide(animated: Bool = true) {
-        guard let panel else { return }
+    func hide() {
         presentationID += 1
-        let token = presentationID
+        panel?.orderOut(nil)
         store?.hide()
-        if animated, panel.isVisible {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.1
-                panel.animator().alphaValue = 0
-            }, completionHandler: { [weak self] in
-                Task { @MainActor in
-                    guard let self, self.presentationID == token else { return }
-                    panel.orderOut(nil)
-                    panel.alphaValue = 1
-                }
-            })
-        } else {
-            panel.orderOut(nil)
-            panel.alphaValue = 1
-        }
     }
 
     func handleEscape() {
@@ -120,7 +104,7 @@ final class OverlayPanel: NSPanel {
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = false
         hidesOnDeactivate = false
-        animationBehavior = .utilityWindow
+        animationBehavior = .none
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isMovable = false
@@ -139,6 +123,19 @@ final class OverlayPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    func focusSearchField() {
+        // SwiftUI's focus value can already be true after an index button took the field editor.
+        guard !(firstResponder is NSTextView), let contentView else { return }
+        func editableField(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            for child in view.subviews {
+                if let field = editableField(in: child) { return field }
+            }
+            return nil
+        }
+        if let field = editableField(in: contentView) { makeFirstResponder(field) }
+    }
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
