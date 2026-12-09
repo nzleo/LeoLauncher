@@ -258,17 +258,17 @@ final class LauncherStore {
         let apps = raw.map { item in
             let classified = Classifier.classify(
                 bundleID: item.bundleID,
-                name: item.name,
+                name: item.originalName,
                 systemCategory: item.systemCategory,
                 override: overrides[item.bundleID],
                 inferred: inferences?[item.bundleID]
             )
             return AppRecord(
                 bundleID: item.bundleID,
-                name: item.name,
+                name: item.displayName,
                 url: item.url,
                 category: classified.0,
-                aliases: Catalog.aliases(for: item.bundleID, name: item.name),
+                aliases: Catalog.aliases(for: item),
                 isObscure: Catalog.obscureSystem.contains(item.bundleID),
                 source: classified.1,
                 installedAt: item.installedAt

@@ -17,6 +17,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Check localized app names
+        run: |
+          check="$RUNNER_TEMP/check-localized-names"
+          swiftc Sources/LeoLauncher/AppScanner.swift Tests/Discovery/LocalizedNames.swift -o "$check" \
+            -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Packaging/Info.plist
+          "$check" zh -AppleLanguages '(zh-Hans-US,en-US)'
+          "$check" en -AppleLanguages '(en-US,zh-Hans-US)'
+          "$check" zh -AppleLanguages '(zz-ZZ,zh-Hans-SG,en-US)'
       - name: Build universal release
         run: Scripts/make-dmg.sh
       - name: Verify mounted installer

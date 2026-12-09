@@ -214,10 +214,10 @@ enum Catalog {
         ]
     ]
 
-    static func aliases(for bundleID: String, name: String) -> [String] {
-        var items = aliases[bundleID] ?? []
-        items.append(name)
-        items.append(bundleID)
-        return items
+    static func aliases(for app: AppScanner.RawApp) -> [String] {
+        let fileName = app.url.deletingPathExtension().lastPathComponent
+        let candidates = (aliases[app.bundleID] ?? []) + [app.originalName, fileName, app.bundleID]
+        var seen = Set([app.displayName.lowercased()])
+        return candidates.filter { seen.insert($0.lowercased()).inserted }
     }
 }
