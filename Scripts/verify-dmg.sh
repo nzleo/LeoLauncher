@@ -39,7 +39,7 @@ test "$(plutil -extract CFBundleName raw "$plist")" = LeoLauncher
 test "$(plutil -extract CFBundleDisplayName raw "$plist")" = LeoLauncher
 
 file "$binary"
-lipo -verify_arch arm64 x86_64 "$binary"
+lipo "$binary" -verify_arch arm64 x86_64
 minimum=$(plutil -extract LSMinimumSystemVersion raw "$plist")
 for arch in arm64 x86_64; do
     test "$(vtool -arch "$arch" -show-build "$binary" | awk '$1 == "minos" {print $2}')" = "$minimum"
