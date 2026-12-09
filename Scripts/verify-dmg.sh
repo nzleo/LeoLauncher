@@ -39,9 +39,9 @@ test "$(plutil -extract CFBundleName raw "$plist")" = LeoLauncher
 test "$(plutil -extract CFBundleDisplayName raw "$plist")" = LeoLauncher
 
 file "$binary"
-lipo "$binary" -verify_arch arm64 x86_64
 minimum=$(plutil -extract LSMinimumSystemVersion raw "$plist")
 for arch in arm64 x86_64; do
+    lipo "$binary" -verify_arch "$arch"
     test "$(vtool -arch "$arch" -show-build "$binary" | awk '$1 == "minos" {print $2}')" = "$minimum"
     signature=$(codesign -dvv --arch "$arch" "$app" 2>&1)
     echo "$signature"
