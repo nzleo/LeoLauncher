@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Verify the distribution image without installing or launching the app.
+set -euo pipefail
+
+dmg=${1:?Pass the path to the release DMG}
+source_plist="$(dirname "$0")/../Packaging/Info.plist"
+version=$(plutil -extract CFBundleShortVersionString raw "$source_plist")
+test "$(basename "$dmg")" = "LeoLauncher-$version.dmg"
+
+hdiutil verify "$dmg"
+mount_dir=$(mktemp -d)
+trap 'rmdir "$mount_dir"' EXIT
+hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$dmg"
+cleanup() {
+    hdiutil detach "$mount_dir"
+    if [[ -d "$mount_dir" ]]; then rmdir "$mount_dir"; fi
+}
+trap cleanup EXIT
+
+ls -la "$mount_dir"
+test "$(readlink "$mount_dir/Applications")" = /Applications
+test -s "$mount_dir/安装说明.txt"
+apps=("$mount_dir"/*.app)
+test "${#apps[@]}" = 1
+app="$mount_dir/LeoLauncher.app"
+plist="$app/Contents/Info.plist"
+binary="$app/Contents/MacOS/LeoLauncher"
+test -x "$binary"
+test -s "$app/Contents/Resources/AppIcon.icns"
+
+for key in CFBundleShortVersionString CFBundleVersion LSMinimumSystemVersion; do
+    value=$(plutil -extract "$key" raw "$plist")
+    echo "$key=$value"
+    test "$value" = "$(plutil -extract "$key" raw "$source_plist")"
+done
+test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.leo.leolauncher
+test "$(plutil -extract CFBundleExecutable raw "$plist")" = LeoLauncher
+test "$(plutil -extract CFBundleName raw "$plist")" = LeoLauncher
+test "$(plutil -extract CFBundleDisplayName raw "$plist")" = LeoLauncher
+
+file "$binary"
+lipo "$binary" -verify_arch arm64 x86_64
+minimum=$(plutil -extract LSMinimumSystemVersion raw "$plist")
+for arch in arm64 x86_64; do
+    test "$(vtool -arch "$arch" -show-build "$binary" | awk '$1 == "minos" {print $2}')" = "$minimum"
+    signature=$(codesign -dvv --arch "$arch" "$app" 2>&1)
+    echo "$signature"
+    grep -Fxq 'Identifier=com.leo.leolauncher' <<< "$signature"
+    grep -Fxq 'Signature=adhoc' <<< "$signature"
+done
+codesign --verify --deep --strict --all-architectures --verbose=2 "$app"
+shasum -a 256 "$dmg"

@@ -13,11 +13,8 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 cd "$ROOT_DIR"
-build_args=(-c "$CONFIGURATION")
+build_args=(-c "$CONFIGURATION" --arch arm64 --arch x86_64)
 if [[ -n "${SDKROOT:-}" ]]; then build_args+=(--sdk "$SDKROOT"); fi
-if [[ "$APP_NAME" != "LeoLauncher" ]]; then
-    build_args+=(--arch arm64 --arch x86_64)
-fi
 swift build "${build_args[@]}"
 BUILD_DIR="$(swift build "${build_args[@]}" --show-bin-path)"
 if [[ ! -f "$ROOT_DIR/Packaging/AppIcon.icns" || "$APP_NAME" == "LeoLauncher" ]]; then
