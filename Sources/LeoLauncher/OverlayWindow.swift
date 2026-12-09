@@ -5,6 +5,8 @@ import SwiftUI
 final class OverlayController {
     private var panel: OverlayPanel?
     private var store: LauncherStore?
+    private var outsideClickMonitor: Any?
+    private var localClickMonitor: Any?
     private var presentationID = 0
     private var dismissedForLaunch: Int?
 
@@ -21,9 +23,11 @@ final class OverlayController {
         }
         if panel == nil {
             let panel = OverlayPanel()
-            let root = OverlayRootView(store: store) { [weak self] in
+            let root = OverlayView(store: store, onDismiss: { [weak self] in
                 self?.hide()
-            }
+            }, onBlankClick: { [weak self, weak panel] in
+                if panel?.acceptsBlankClick == true { self?.hide() }
+            })
             let hosting = NSHostingView(rootView: root)
             hosting.sizingOptions = []
             hosting.autoresizingMask = [.width, .height]
@@ -31,7 +35,7 @@ final class OverlayController {
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
             panel.contentView = hosting
             panel.onEscape = { [weak self] in
-                self?.handleEscape()
+                self?.hide()
             }
             self.panel = panel
         }
@@ -59,6 +63,18 @@ final class OverlayController {
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
+        if outsideClickMonitor == nil {
+            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                self?.hide()
+            }
+            localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self, weak panel] event in
+                if let panel, let window = event.window, window !== panel,
+                   !panel.frame.contains(window.convertPoint(toScreen: event.locationInWindow)) {
+                    self?.hide()
+                }
+                return event
+            }
+        }
         store?.requestSearchFocus()
         DispatchQueue.main.async { [weak self, weak panel] in
             guard let self, self.presentationID == token, self.store?.isVisible == true,
@@ -69,17 +85,16 @@ final class OverlayController {
 
     func hide() {
         presentationID += 1
+        if let outsideClickMonitor {
+            NSEvent.removeMonitor(outsideClickMonitor)
+            self.outsideClickMonitor = nil
+        }
+        if let localClickMonitor {
+            NSEvent.removeMonitor(localClickMonitor)
+            self.localClickMonitor = nil
+        }
         panel?.orderOut(nil)
         store?.hide()
-    }
-
-    func handleEscape() {
-        if let query = store?.query, !query.isEmpty {
-            store?.query = ""
-            store?.requestSearchFocus()
-        } else {
-            hide()
-        }
     }
 
     private func screenForMouse() -> NSScreen? {
@@ -120,6 +135,9 @@ final class OverlayPanel: NSPanel {
     }
 
     var onEscape: (() -> Void)?
+    private(set) var acceptsBlankClick = false
+    private var pressLocation = NSPoint.zero
+    private var lastScrollTime = -Double.infinity
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -141,12 +159,28 @@ final class OverlayPanel: NSPanel {
         onEscape?()
     }
 
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 {
+    override func sendEvent(_ event: NSEvent) {
+        // Only a fresh press can dismiss the background. Some trackpads synthesize a
+        // tap at lift-off. This gate applies only to the blank-area action.
+        switch event.type {
+        case .leftMouseDown:
+            pressLocation = event.locationInWindow
+            acceptsBlankClick = event.timestamp - lastScrollTime > 0.12
+        case .scrollWheel, .swipe, .beginGesture, .endGesture:
+            acceptsBlankClick = false
+            lastScrollTime = event.timestamp
+        case .leftMouseDragged:
+            let point = event.locationInWindow
+            if hypot(point.x - pressLocation.x, point.y - pressLocation.y) > 4 { acceptsBlankClick = false }
+        default:
+            break
+        }
+        // The search field editor otherwise consumes the first Escape.
+        if event.type == .keyDown, event.keyCode == 53 {
             onEscape?()
             return
         }
-        super.keyDown(with: event)
+        super.sendEvent(event)
     }
 }
 
@@ -167,15 +201,5 @@ struct ScreenChromeInsets: Equatable, Sendable {
             bottom: max(0, visible.minY - frame.minY),
             trailing: max(0, frame.maxX - visible.maxX)
         )
-    }
-}
-
-struct OverlayRootView: View {
-    @Bindable var store: LauncherStore
-    var onDismiss: () -> Void
-
-    var body: some View {
-        OverlayView(store: store, onDismiss: onDismiss)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

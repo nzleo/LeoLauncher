@@ -24,7 +24,7 @@ actor CloudStore {
         let urls = [cloudURL(), localURL()].compactMap { $0 }
         let states = urls.compactMap(read)
         if let first = states.first { return states.dropFirst().reduce(first, merge) }
-        guard LauncherProfile.preview else { return .default }
+        guard LauncherProfile.preview, !LauncherProfile.navigationPreview else { return .default }
         return seedPreview()
     }
 

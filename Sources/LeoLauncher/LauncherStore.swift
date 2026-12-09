@@ -118,9 +118,11 @@ final class LauncherStore {
         searchIndex.ranked(query: query, apps: visibleApps)
     }
 
-    var grouped: [(AppCategory, [AppRecord])] {
+    var grouped: [(AppCategory, [AppRecord])] { groups(for: visibleApps) }
+
+    func groups(for records: [AppRecord]) -> [(AppCategory, [AppRecord])] {
         var buckets: [AppCategory: [AppRecord]] = [:]
-        for app in visibleApps {
+        for app in records {
             buckets[app.category, default: []].append(app)
         }
         for key in buckets.keys {

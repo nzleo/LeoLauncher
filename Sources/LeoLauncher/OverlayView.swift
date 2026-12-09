@@ -5,6 +5,7 @@ struct OverlayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: LauncherStore
     var onDismiss: () -> Void
+    var onBlankClick: () -> Void
 
     @State private var dropCategory: AppCategory?
     @State private var holdingColorLayout = false
@@ -28,7 +29,7 @@ struct OverlayView: View {
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .onTapGesture(perform: onDismiss)
+                .onTapGesture(perform: onBlankClick)
 
             VStack(spacing: 0) {
                 chrome
@@ -79,7 +80,7 @@ struct OverlayView: View {
             focusedSection = nil
             pulseSection = nil
         }
-        .onExitCommand(perform: handleEscape)
+        .onExitCommand(perform: onDismiss)
         .focusable()
         .onKeyPress { press in
             handle(press)
@@ -94,10 +95,12 @@ struct OverlayView: View {
                 .foregroundStyle(palette.text)
                 .shadow(color: .black.opacity(0.45), radius: 8, y: 1)
                 .lineLimit(1)
+                .allowsHitTesting(false)
 
             Rectangle()
                 .fill(Ink.copper)
                 .frame(width: 22, height: 1)
+                .allowsHitTesting(false)
 
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
@@ -141,6 +144,7 @@ struct OverlayView: View {
                 .fill(palette.line)
                 .frame(height: 1)
                 .offset(y: 12)
+                .allowsHitTesting(false)
         }
     }
 
@@ -158,7 +162,7 @@ struct OverlayView: View {
             if showingColorFallback {
                 VStack(spacing: 6) {
                     HStack {
-                        if groups.isEmpty {
+                        if store.visibleApps.contains(where: { store.logoHues[$0.id] == nil }) {
                             ProgressView().controlSize(.small)
                             Text("正在整理图标颜色…")
                         } else {
@@ -177,7 +181,7 @@ struct OverlayView: View {
                     focused: $focusedSection,
                     jumpToken: jumpToken,
                     pulseSection: pulseSection,
-                    onDismiss: onDismiss,
+                    onDismiss: onBlankClick,
                     onLaunch: store.launch
                 )
             }
@@ -188,7 +192,7 @@ struct OverlayView: View {
                 focused: $focusedSection,
                 jumpToken: jumpToken,
                 pulseSection: pulseSection,
-                onDismiss: onDismiss,
+                onDismiss: onBlankClick,
                 onLaunch: store.launch
             )
         }
@@ -204,7 +208,7 @@ struct OverlayView: View {
                         Color.clear
                             .frame(maxWidth: .infinity, minHeight: geo.size.height)
                             .contentShape(Rectangle())
-                            .onTapGesture(perform: onDismiss)
+                            .onTapGesture(perform: onBlankClick)
                         VStack(alignment: .leading, spacing: 22) {
                             if !store.recents.isEmpty {
                                 recentsRail
@@ -214,6 +218,7 @@ struct OverlayView: View {
                                     VStack(spacing: 18) {
                                         ForEach(column, id: \.0) { category, apps in
                                             CategoryColumn(
+                                                onDismiss: onBlankClick,
                                                 category: category,
                                                 apps: apps,
                                                 store: store,
@@ -289,35 +294,38 @@ struct OverlayView: View {
     }
 
     private var searchResults: some View {
-        ScrollView {
-            ZStack(alignment: .topLeading) {
-                Color.clear
-                    .frame(maxWidth: .infinity, minHeight: 240)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onDismiss)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("\(store.filtered.count) 个结果")
-                        .font(LeoFont.mono(11))
-                        .foregroundStyle(palette.mute)
-                        .tracking(1)
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: store.iconSize + 28), spacing: 14)],
-                        spacing: 14
-                    ) {
-                        ForEach(store.filtered) { app in
-                            AppTile(
-                                app: app,
-                                size: store.iconSize,
-                                hideName: store.hideAppNames,
-                                selected: store.selectedID == app.id,
-                                onLaunch: { store.launch(app) }
-                            )
-                            .contextMenu { appMenu(app) }
+        GeometryReader { geo in
+            ScrollView {
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                        .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onBlankClick)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("\(store.filtered.count) 个结果")
+                            .font(LeoFont.mono(11))
+                            .foregroundStyle(palette.mute)
+                            .tracking(1)
+                            .allowsHitTesting(false)
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: store.iconSize + 28), spacing: 14)],
+                            spacing: 14
+                        ) {
+                            ForEach(store.filtered) { app in
+                                AppTile(
+                                    app: app,
+                                    size: store.iconSize,
+                                    hideName: store.hideAppNames,
+                                    selected: store.selectedID == app.id,
+                                    onLaunch: { store.launch(app) }
+                                )
+                                .contextMenu { appMenu(app) }
+                            }
                         }
                     }
+                    .padding(.horizontal, 36)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 36)
-                .padding(.bottom, 24)
             }
         }
     }
@@ -325,51 +333,52 @@ struct OverlayView: View {
     private var indexBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(indexItems, id: \.id) { item in
-                            let active = focusedSection == item.id || pulseSection == item.id
-                            Button {
-                                jump(to: item.id)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(item.tint)
-                                        .frame(width: 8, height: 8)
-                                        .shadow(color: item.tint.opacity(active ? 0.8 : 0), radius: active ? 5 : 0)
-                                    Text(item.title)
-                                        .font(LeoFont.title(13))
-                                }
-                                .foregroundStyle(active ? item.tint : palette.text.opacity(0.8))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(item.tint.opacity(active ? 0.28 : 0.08))
-                                )
-                                .overlay {
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(item.tint.opacity(active ? 0.95 : 0.18), lineWidth: active ? 1.2 : 1)
-                                }
+                IndexWrap {
+                    ForEach(indexItems, id: \.id) { item in
+                        let active = focusedSection == item.id || pulseSection == item.id
+                        Button {
+                            jump(to: item.id)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(item.tint)
+                                    .frame(width: 8, height: 8)
+                                    .shadow(color: item.tint.opacity(active ? 0.8 : 0), radius: active ? 5 : 0)
+                                Text(item.title)
+                                    .font(LeoFont.title(13))
                             }
-                            .buttonStyle(.plain)
-                            .help(item.title)
-                            .dropDestination(for: String.self) { items, _ in
-                                guard store.sortMode == .function || showingColorFallback,
-                                      let category = AppCategory(rawValue: item.id) else { return false }
-                                return drop(items, onto: category)
+                            .foregroundStyle(active ? item.tint : palette.text.opacity(0.8))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(item.tint.opacity(active ? 0.28 : 0.08))
+                            )
+                            .overlay {
+                                Capsule(style: .continuous)
+                                    .strokeBorder(item.tint.opacity(active ? 0.95 : 0.18), lineWidth: active ? 1.2 : 1)
                             }
+                        }
+                        .buttonStyle(.plain)
+                        .help(item.title)
+                        .dropDestination(for: String.self) { items, _ in
+                            guard store.sortMode == .function || showingColorFallback,
+                                  let category = AppCategory(rawValue: item.id) else { return false }
+                            return drop(items, onto: category)
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Text(store.iCloudAvailable ? "iCloud" : "本机")
                     .font(LeoFont.mono(10))
                     .foregroundStyle(palette.mute)
                     .padding(.leading, 16)
+                    .allowsHitTesting(false)
                 Text("Esc 关闭")
                     .font(LeoFont.mono(10))
                     .foregroundStyle(palette.mute)
                     .padding(.leading, 12)
+                    .allowsHitTesting(false)
             }
 
             if showsQuote {
@@ -378,7 +387,7 @@ struct OverlayView: View {
         }
         .padding(.top, 10)
         .overlay(alignment: .top) {
-            Rectangle().fill(palette.line).frame(height: 1)
+            Rectangle().fill(palette.line).frame(height: 1).allowsHitTesting(false)
         }
     }
 
@@ -398,7 +407,7 @@ struct OverlayView: View {
     }
 
     private var showingColorFallback: Bool {
-        store.sortMode == .color && (store.logoHues.isEmpty || holdingColorLayout) && !store.visibleApps.isEmpty
+        store.sortMode == .color && (store.visibleApps.contains { store.logoHues[$0.id] == nil } || holdingColorLayout) && !store.visibleApps.isEmpty
     }
 
     private var indexItems: [(id: String, title: String, tint: Color)] {
@@ -440,18 +449,10 @@ struct OverlayView: View {
         return true
     }
 
-    private func handleEscape() {
-        if !store.query.isEmpty {
-            store.query = ""
-        } else {
-            onDismiss()
-        }
-    }
-
     private func handle(_ press: KeyPress) -> KeyPress.Result {
         switch press.key {
         case .escape:
-            handleEscape()
+            onDismiss()
             return .handled
         case .return:
             store.launchSelected()
@@ -475,6 +476,7 @@ struct OverlayView: View {
 }
 
 struct CategoryColumn: View {
+    var onDismiss: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var category: AppCategory
     var apps: [AppRecord]
@@ -503,6 +505,7 @@ struct CategoryColumn: View {
                     .frame(width: 2, height: 14)
                     .offset(x: -10)
             }
+            .allowsHitTesting(false)
 
             IconFlow(
                 apps: apps,
@@ -523,10 +526,13 @@ struct CategoryColumn: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(lit ? category.tint.opacity(0.22) : palette.panelFill)
             }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onDismiss)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(lit ? category.tint.opacity(0.95) : palette.panelStroke, lineWidth: lit ? 1.6 : 1)
+                .allowsHitTesting(false)
         }
         .shadow(color: category.tint.opacity(emphasized ? 0.45 : 0), radius: emphasized ? 18 : 0)
         .scaleEffect(!reduceMotion && emphasized ? 1.03 : 1)
@@ -673,5 +679,40 @@ struct TileButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
             .animation(reduceMotion || configuration.isPressed ? nil : .easeOut(duration: 0.09),
                        value: configuration.isPressed)
+    }
+}
+
+// Keep every index button stationary and reachable, including on narrow displays.
+private struct IndexWrap: Layout {
+    private func arrange(width: CGFloat, subviews: Subviews) -> ([CGPoint], CGSize) {
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxX: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                y += rowHeight + 6
+                rowHeight = 0
+                x = 0
+            }
+            origins.append(CGPoint(x: x, y: y))
+            maxX = max(maxX, x + size.width)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + 6
+        }
+        return (origins, CGSize(width: maxX, height: y + rowHeight))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(width: proposal.width ?? .infinity, subviews: subviews).1
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, offset) in zip(subviews, arrange(width: bounds.width, subviews: subviews).0) {
+            view.place(at: CGPoint(x: bounds.minX + offset.x, y: bounds.minY + offset.y), anchor: .topLeading,
+                       proposal: .unspecified)
+        }
     }
 }

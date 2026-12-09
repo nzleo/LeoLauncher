@@ -73,11 +73,6 @@ enum Catalog {
         "com.apple.IPAInstaller"
     ]
 
-    static let skipBundlePrefixes = [
-        "com.apple.dt.XcodePreviews",
-        "com.apple.Safari.WebApp"
-    ]
-
     private static let bundles: [AppCategory: [String]] = [
         .ai: [
             "com.openai.chat",
