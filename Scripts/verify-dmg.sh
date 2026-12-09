@@ -11,7 +11,11 @@ hdiutil verify "$dmg"
 mount_dir=$(mktemp -d)
 trap 'rmdir "$mount_dir"' EXIT
 hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$dmg"
-trap 'hdiutil detach "$mount_dir" && rmdir "$mount_dir"' EXIT
+cleanup() {
+    hdiutil detach "$mount_dir"
+    if [[ -d "$mount_dir" ]]; then rmdir "$mount_dir"; fi
+}
+trap cleanup EXIT
 
 ls -la "$mount_dir"
 test "$(readlink "$mount_dir/Applications")" = /Applications
