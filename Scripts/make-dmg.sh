@@ -81,21 +81,9 @@ LeoLauncher — 安装说明 / Install
 
 第 2 步：首次打开（重要）
 ----------------------------------------
-本 App 没有购买 Apple 开发者证书、也未做公证，所以首次打开会被系统拦下，
-提示「无法打开，因为无法验证开发者」。这是正常的，按下面任一种方式放行：
-
-方式 A（推荐）
-  1. 在「应用程序」里找到 LeoLauncher
-  2. 按住 Control 键点击它，选择「打开」
-  3. 弹窗里再点一次「打开」
-
-方式 B
-  先双击一次（会被拦），然后打开
-  系统设置 ▸ 隐私与安全性，往下翻找到相关提示，点「仍要打开」
-
-方式 C（命令行，最快）
-  在「终端」里执行：
-      xattr -dr com.apple.quarantine /Applications/LeoLauncher.app
+正式版使用 ad hoc 签名，未经 Apple 公证。初次打开时，macOS 可能提示无法验证开发者。
+确认文件来自项目的 GitHub Release 后，在「系统设置 → 隐私与安全性」中找到
+LeoLauncher，点「仍要打开」并按系统提示确认。
 
 
 第 3 步：呼出启动器
@@ -108,9 +96,9 @@ LeoLauncher — 安装说明 / Install
 English
 ----------------------------------------
 1. Drag LeoLauncher.app into Applications.
-2. First launch is blocked by Gatekeeper (unsigned / not notarized). That is expected.
-   Control-click the app → Open → Open again.
-   Or: xattr -dr com.apple.quarantine /Applications/LeoLauncher.app
+2. The app is ad hoc signed and has not been notarized by Apple. If macOS blocks it,
+   verify the download came from the project's GitHub Release. In System Settings →
+   Privacy & Security, choose Open Anyway for LeoLauncher and confirm.
 3. Press Option-Shift-Space (⌥⇧ Space) to show the launcher.
    Search-first: Option-Control-Space (⌥⌃ Space).
 
