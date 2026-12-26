@@ -49,4 +49,5 @@ for arch in arm64 x86_64; do
     grep -Fxq 'Signature=adhoc' <<< "$signature"
 done
 codesign --verify --deep --strict --all-architectures --verbose=2 "$app"
+python3 "$(dirname "$0")/../Tests/Launch/check_binary.py" "$binary"
 shasum -a 256 "$dmg"

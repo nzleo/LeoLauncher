@@ -294,20 +294,28 @@ final class LauncherStore {
         persistNow()
     }
 
+    // Each request may update usage once, even after a newer request starts.
+    @MainActor private final class LaunchReceipt {
+        var consumed = false
+    }
+
     func launch(_ app: AppRecord) {
         // A tile, Return and an accessibility action all consume the same presentation.
         guard isVisible else { return }
         latestLaunch += 1
         let request = latestLaunch
+        let receipt = LaunchReceipt()
         let requestedAt = Date()
         launchError = nil
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         configuration.createsNewApplicationInstance = false
-        NSWorkspace.shared.openApplication(at: app.url, configuration: configuration) { [weak self] running, error in
+        // AppKit replies on a concurrent queue. Older Swift compilers don't infer @Sendable here.
+        NSWorkspace.shared.openApplication(at: app.url, configuration: configuration) { @Sendable [weak self] running, error in
             let failure = error?.localizedDescription ?? (running == nil ? "系统没有返回应用进程" : nil)
-            Task { @MainActor in
-                guard let self else { return }
+            Task { @MainActor [weak self] in
+                guard let self, !receipt.consumed else { return }
+                receipt.consumed = true
                 if let failure {
                     guard self.latestLaunch == request else { return }
                     self.launchError = "无法打开“\(app.name)”：\(failure)"
