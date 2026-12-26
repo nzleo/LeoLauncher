@@ -25,6 +25,10 @@ jobs:
           "$check" zh -AppleLanguages '(zh-Hans-US,en-US)'
           "$check" en -AppleLanguages '(en-US,zh-Hans-US)'
           "$check" zh -AppleLanguages '(zz-ZZ,zh-Hans-SG,en-US)'
+      - name: Check background launch replies and real NSWorkspace launches
+        run: |
+          python3 Tests/Launch/run.py
+          python3 Tests/Launch/run.py --system
       - name: Build universal release
         run: Scripts/make-dmg.sh
       - name: Verify mounted installer
