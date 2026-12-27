@@ -43,13 +43,13 @@ final class AppMetadataQueue {
                 let result = autoreleasepool { AppScanner.localized(item) }
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    running.remove(item.url)
-                    if let retry = deferred.removeValue(forKey: item.url) { pending.append(retry) }
+                    self.running.remove(item.url)
+                    if let retry = self.deferred.removeValue(forKey: item.url) { self.pending.append(retry) }
                     if generation == self.generation {
-                        remaining -= 1
-                        ready.append(result)
+                        self.remaining -= 1
+                        self.ready.append(result)
                     }
-                    schedule()
+                    self.schedule()
                 }
             }
         }
