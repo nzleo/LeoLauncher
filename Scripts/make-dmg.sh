@@ -42,7 +42,7 @@ if [[ ! -d "$APP_SRC" ]]; then
     exit 1
 fi
 
-STAGE="$(mktemp -d)"
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/launcher-stage.XXXXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
 PAYLOAD="$STAGE/payload"

@@ -25,6 +25,8 @@ macOS 空间分区启动器。系统 Launchpad 变难用了：分类弱、不好
 
 ## 下载与安装
 
+1.0.7（构建 8）会逐项重新读取透明或损坏的图标。主面板和搜索结果在读取失败时会有限重试，并显示备用图标。无需清空缓存或重置布局。
+
 ### 第 1 步：下载并拖进「应用程序」
 
 **[⬇️ 前往下载页](https://github.com/nzleo/LeoLauncher/releases/latest)**，下载 `LeoLauncher-*.dmg`。

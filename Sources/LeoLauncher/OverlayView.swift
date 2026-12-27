@@ -68,6 +68,7 @@ struct OverlayView: View {
         }
         .foregroundStyle(palette.text)
         .environment(\.overlayPalette, palette)
+        .environment(\.iconPanelVisible, store.isVisible)
         .onAppear { searchFocused = true }
         .onChange(of: store.focusTick) {
             searchFocused = true

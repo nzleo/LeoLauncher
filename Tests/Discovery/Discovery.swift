@@ -5,7 +5,8 @@ import Foundation
 enum DiscoveryChecks {
     static func main() throws {
         let fm = FileManager.default
-        let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let base = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(fileURLWithPath: $0) } ?? fm.temporaryDirectory
+        let temp = base.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: temp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: temp) }
         let root = temp.appendingPathComponent("Applications")

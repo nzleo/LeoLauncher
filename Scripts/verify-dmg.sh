@@ -8,14 +8,15 @@ version=$(plutil -extract CFBundleShortVersionString raw "$source_plist")
 test "$(basename "$dmg")" = "LeoLauncher-$version.dmg"
 
 hdiutil verify "$dmg"
-mount_dir=$(mktemp -d)
-trap 'rmdir "$mount_dir"' EXIT
-hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$dmg"
-cleanup() {
-    hdiutil detach "$mount_dir"
-    if [[ -d "$mount_dir" ]]; then rmdir "$mount_dir"; fi
-}
-trap cleanup EXIT
+# Let Disk Arbitration choose the mount point. External scratch volumes may
+# reject nested mounts, and another copy may already occupy /Volumes/LeoLauncher.
+mount_dir=$(hdiutil attach -readonly -nobrowse -plist "$dmg" | python3 -c '
+import plistlib, sys
+entities = plistlib.loads(sys.stdin.buffer.read())["system-entities"]
+mount, = [item["mount-point"] for item in entities if "mount-point" in item]
+print(mount)
+')
+trap 'hdiutil detach "$mount_dir"' EXIT
 
 ls -la "$mount_dir"
 test "$(readlink "$mount_dir/Applications")" = /Applications
