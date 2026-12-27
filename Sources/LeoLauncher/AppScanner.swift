@@ -51,7 +51,7 @@ enum AppScanner {
             }
             url = url.resolvingSymlinksInPath().standardizedFileURL
             guard url.pathExtension.lowercased() == "app", seenPaths.insert(url.path).inserted,
-                  !insidePackage(url), let raw = inspect(url),
+                  !insidePackage(url), let raw = basicInfo(url),
                   seenIDs.insert(raw.bundleID.lowercased()).inserted else { continue }
             result.append(raw)
         }
@@ -90,6 +90,10 @@ enum AppScanner {
     }
 
     static func inspect(_ url: URL) -> RawApp? {
+        basicInfo(url).map(localized)
+    }
+
+    private static func basicInfo(_ url: URL) -> RawApp? {
         guard let bundle = Bundle(url: url), let plist = bundle.infoDictionary,
               (plist["CFBundlePackageType"] as? String ?? "APPL") == "APPL",
               (plist["LSBackgroundOnly"] as? NSNumber)?.boolValue != true,
@@ -101,6 +105,17 @@ enum AppScanner {
         let bundleID = bundle.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "path." + url.path
         let fileName = url.deletingPathExtension().lastPathComponent
         let originalName = bundleName(in: plist) ?? fileName
+        return RawApp(bundleID: bundleID, originalName: originalName, displayName: originalName,
+                      url: url, systemCategory: plist["LSApplicationCategoryType"] as? String,
+                      installedAt: .distantPast)
+    }
+
+    // Finder names can synchronously enter LaunchServices and wait on a volume.
+    // Only the bounded metadata workers should request them during discovery.
+    static func localized(_ app: RawApp) -> RawApp {
+        var result = app
+        let url = app.url
+        let fileName = url.deletingPathExtension().lastPathComponent
         let values = try? url.resourceValues(forKeys: [
             .localizedNameKey, .addedToDirectoryDateKey, .creationDateKey, .contentModificationDateKey
         ])
@@ -109,20 +124,13 @@ enum AppScanner {
         let finderName = values?.localizedName.map { name in
             name.lowercased().hasSuffix(".app") ? String(name.dropLast(4)) : name
         }
-        let displayName: String
         if let finderName, !finderName.isEmpty, finderName != fileName {
-            displayName = finderName
+            result.displayName = finderName
         } else {
-            displayName = bundleName(in: bundle.localizedInfoDictionary) ?? originalName
+            result.displayName = bundleName(in: Bundle(url: url)?.localizedInfoDictionary) ?? app.originalName
         }
-        return RawApp(
-            bundleID: bundleID,
-            originalName: originalName,
-            displayName: displayName,
-            url: url,
-            systemCategory: plist["LSApplicationCategoryType"] as? String,
-            installedAt: values?.addedToDirectoryDate ?? values?.creationDate ?? values?.contentModificationDate ?? .distantPast
-        )
+        result.installedAt = values?.addedToDirectoryDate ?? values?.creationDate ?? values?.contentModificationDate ?? .distantPast
+        return result
     }
 
     private static func bundleName(in info: [String: Any]?) -> String? {

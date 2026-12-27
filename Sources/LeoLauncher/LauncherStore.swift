@@ -80,6 +80,10 @@ final class LauncherStore {
     @ObservationIgnored
     private var refreshAgain = false
     @ObservationIgnored
+    private let metadata = AppMetadataQueue()
+    @ObservationIgnored
+    private var classifyAfterDiscovery = false
+    @ObservationIgnored
     private var hueTask: Task<Void, Never>?
     @ObservationIgnored
     private var persistTask: Task<Void, Never>?
@@ -200,8 +204,8 @@ final class LauncherStore {
         applyAppearance()
         loadWallpaper()
         startWatchingAppFolders()
+        classifyAfterDiscovery = true
         await refreshApps().value
-        Task { await self.enrichUnknownApps() }
         applyDockPolicy()
         applyLoginItem()
         applyHotKeys()
@@ -227,33 +231,60 @@ final class LauncherStore {
             return refreshTask
         }
         isScanning = true
-        let task = Task {
-            repeat {
-                refreshAgain = false
-                let overrides = state.overrides
-                let inferences = state.inferences
-                let (records, index) = await Task.detached(priority: .userInitiated) {
-                    Self.indexApps(overrides: overrides, inferences: inferences)
-                }.value
-                if !refreshAgain {
-                    apps = records
-                    searchIndex = index
-                    if selectedID == nil {
-                        selectedID = (query.isEmpty ? recents.first?.id : filtered.first?.id) ?? visibleApps.first?.id
-                    }
-                }
-            } while refreshAgain
-            isScanning = false
+        metadata.cancel()
+        let task = Task { [self] in
+            let overrides = state.overrides
+            let inferences = state.inferences
+            let (records, index, raw) = await Task.detached(priority: .userInitiated) {
+                Self.indexApps(overrides: overrides, inferences: inferences)
+            }.value
             refreshTask = nil
+            // Coalesce folder events into one trailing scan without starving the first list.
+            let changed = overrides != state.overrides || inferences != state.inferences
+            let again = refreshAgain || changed
+            refreshAgain = false
+            defer { if again { refreshApps() } }
+            isScanning = false
+            guard !Task.isCancelled, !changed, !again || apps.isEmpty else { return }
+            apps = records
+            searchIndex = index
+            if selectedID == nil {
+                selectedID = (query.isEmpty ? recents.first?.id : filtered.first?.id) ?? visibleApps.first?.id
+            }
             sampleLogoHues()
+            guard !again else { return }
+            metadata.start(raw) { [weak self] batch, finished in
+                self?.applyMetadata(batch, finished: finished)
+            }
         }
         refreshTask = task
         return task
     }
 
+    private func applyMetadata(_ batch: [AppScanner.RawApp], finished: Bool) {
+        if !batch.isEmpty {
+            let updates = Dictionary(uniqueKeysWithValues: batch.map { ($0.bundleID, $0) })
+            var records = apps
+            for i in records.indices {
+                guard let item = updates[records[i].bundleID], item.url == records[i].url else { continue }
+                records[i].installedAt = item.installedAt
+                if records[i].name != item.displayName {
+                    records[i].name = item.displayName
+                    records[i].aliases = Catalog.aliases(for: item)
+                    searchIndex.update(records[i])
+                }
+            }
+            apps = records.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+        if finished && classifyAfterDiscovery {
+            classifyAfterDiscovery = false
+            Task { await self.enrichUnknownApps() }
+        }
+    }
+
     private nonisolated static func indexApps(
         overrides: [String: CategoryOverride], inferences: [String: InferredCategory]?
-    ) -> ([AppRecord], SearchIndex) {
+    ) -> ([AppRecord], SearchIndex, [AppScanner.RawApp]) {
         let raw = AppScanner.scan()
         let apps = raw.map { item in
             let classified = Classifier.classify(
@@ -276,7 +307,7 @@ final class LauncherStore {
         }
         var index = SearchIndex()
         index.rebuild(apps)
-        return (apps, index)
+        return (apps, index, raw)
     }
 
     func hide() {
