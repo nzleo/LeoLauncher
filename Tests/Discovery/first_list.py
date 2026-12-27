@@ -30,16 +30,21 @@ with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as tmp:
         .appendingPathComponent(UUID().uuidString))
 """)
     mocks = Path("Tests/Launch/Launch.swift").read_text().split("#if !SYSTEM_LAUNCH")[0]
-    (root / "Mocks.swift").write_text(mocks.replace("private func waitFor", "func waitFor")
-        .replace("func save(_ snapshot: PersistedState) {}", 'func save(_ snapshot: PersistedState) { fatalError("Unexpected save") }'))
+    (root / "Mocks.swift").write_text(mocks.replace("private func waitFor", "func waitFor"))
+    store = (src / "LauncherStore.swift").read_text()
+    store = store.replace("private var classifyAfterDiscovery = false",
+                          "private var classifyAfterDiscovery = Probe.classification")
+    store = store.replace("let raw = AppScanner.scan()", "let raw = Probe.fixture(AppScanner.scan())")
+    store = store.replace("ITunesLookup.genre(for: app.name)", "Probe.genre(for: app.name)")
+    (root / "LauncherStore.swift").write_text(store)
 
     files = [p for p in src.glob("*.swift") if p.name not in
-             ("LeoLauncherApp.swift", "CloudStore.swift", "AppScanner.swift", "IconCache.swift")]
+             ("LeoLauncherApp.swift", "CloudStore.swift", "AppScanner.swift", "IconCache.swift", "LauncherStore.swift")]
     binary = root / "check"
     subprocess.run(["swiftc", "-swift-version", "6", "-parse-as-library", "-target",
                     platform.machine() + "-apple-macosx14.0", *files, *root.glob("*.swift"), "Tests/Discovery/FirstList.swift",
                     "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
                     "-Xlinker", "Packaging/Info.plist", "-o", binary], check=True, timeout=120)
-    for mode in (["fixture", "installed"] if "--installed" in sys.argv else ["fixture"]):
+    for mode in ["fixture", "classification"] + (["installed"] if "--installed" in sys.argv else []):
         subprocess.run([binary, mode, "-AppleLanguages", "(zh-Hans-US,en-US)"],
                        env=dict(os.environ, TMPDIR=str(root) + "/"), check=True, timeout=25)

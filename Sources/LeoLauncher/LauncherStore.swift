@@ -84,6 +84,10 @@ final class LauncherStore {
     @ObservationIgnored
     private var classifyAfterDiscovery = false
     @ObservationIgnored
+    private var classificationIDs = Set<String>()
+    @ObservationIgnored
+    private var classificationGeneration = UUID()
+    @ObservationIgnored
     private var hueTask: Task<Void, Never>?
     @ObservationIgnored
     private var persistTask: Task<Void, Never>?
@@ -232,6 +236,9 @@ final class LauncherStore {
         }
         isScanning = true
         metadata.cancel()
+        classificationGeneration = UUID()
+        classificationIDs.removeAll()
+        if isClassifying { classifyAfterDiscovery = true }
         let task = Task { [self] in
             let overrides = state.overrides
             let inferences = state.inferences
@@ -276,9 +283,10 @@ final class LauncherStore {
             }
             apps = records.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         }
-        if finished && classifyAfterDiscovery {
-            classifyAfterDiscovery = false
-            Task { await self.enrichUnknownApps() }
+        if classifyAfterDiscovery {
+            // Do not send provisional names to a classifier or wait for a stalled sibling.
+            enqueueClassification(batch.map(\.bundleID))
+            if finished { classifyAfterDiscovery = false }
         }
     }
 
@@ -614,7 +622,7 @@ final class LauncherStore {
     }
 
     func reclassifyUnknown() {
-        Task { await enrichUnknownApps() }
+        enqueueClassification(apps.map(\.bundleID))
     }
 
     private func persistSoon() {
@@ -626,27 +634,41 @@ final class LauncherStore {
         }
     }
 
-    private func enrichUnknownApps() async {
-        let unknown = apps.filter { $0.source == .fallback || $0.category == .unsorted }
-        guard !unknown.isEmpty else { return }
-        await MainActor.run { isClassifying = true }
-        defer { Task { @MainActor in isClassifying = false } }
+    private func enqueueClassification(_ ids: [String]) {
+        classificationIDs.formUnion(ids)
+        guard !isClassifying, !classificationIDs.isEmpty else { return }
+        isClassifying = true
+        Task {
+            defer { isClassifying = false }
+            while !classificationIDs.isEmpty {
+                let unknown = apps.filter {
+                    classificationIDs.contains($0.id) && ($0.source == .fallback || $0.category == .unsorted)
+                }
+                classificationIDs.removeAll()
+                await enrichUnknownApps(unknown, generation: classificationGeneration)
+            }
+        }
+    }
 
+    private func enrichUnknownApps(_ unknown: [AppRecord], generation: UUID) async {
         for app in unknown {
+            guard generation == classificationGeneration else { return }
             if state.overrides[app.bundleID] != nil { continue }
             if Catalog.byBundle[app.bundleID] != nil { continue }
             if let genre = await ITunesLookup.genre(for: app.name),
                let category = Classifier.mapITunesGenre(genre),
                category != .unsorted {
+                guard generation == classificationGeneration else { return }
                 applyInference(app, category: category, source: .itunes)
                 continue
             }
+            guard generation == classificationGeneration else { return }
             if let category = await LanguageClassifier.classify(name: app.name, bundleID: app.bundleID),
                category != .unsorted {
+                guard generation == classificationGeneration else { return }
                 applyInference(app, category: category, source: .model)
             }
         }
-        await MainActor.run { self.persistNow() }
     }
 
     private func applyInference(_ app: AppRecord, category: AppCategory, source: ClassificationSource) {
@@ -655,6 +677,7 @@ final class LauncherStore {
         state.inferences = state.inferences ?? [:]
         state.inferences?[app.bundleID] = InferredCategory(category: category, source: source, updatedAt: Date())
         updateClassification(app, category: category, source: source)
+        persistSoon()
     }
 
     private func resolvedCategoryOrder() -> [AppCategory] {

@@ -6,6 +6,23 @@ enum Probe {
     static let gate = DispatchSemaphore(value: 0)
     static let started = DispatchSemaphore(value: 0)
     static let real = CommandLine.arguments.contains("installed")
+    static let classification = CommandLine.arguments.contains("classification")
+    static func fixture(_ rows: [AppScanner.RawApp]) -> [AppScanner.RawApp] {
+        guard classification else { return rows }
+        return rows.map { row in
+            var copy = row
+            if row.url == fast {
+                copy.bundleID = "local.fixture.unknown"
+                copy.originalName = "FixtureXYZ"
+                copy.systemCategory = nil
+            }
+            return copy
+        }
+    }
+    static func genre(for name: String) async -> String? {
+        precondition(classification && name == "日历")
+        return "Developer Tools"
+    }
     static func entered() -> Bool { started.wait(timeout: .now() + 5) == .success }
     static func targets() -> [URL] {
         if real {
@@ -31,6 +48,13 @@ enum Probe {
 @main @MainActor enum Checks {
     static func main() async throws {
         let store = LauncherStore()
+        let slowID = Bundle(url: Probe.slow)!.bundleIdentifier!
+        if Probe.classification {
+            store.state.overrides[slowID] = CategoryOverride(category: .notes, updatedAt: Date())
+            store.state.hiddenBundleIDs = [slowID]
+            store.state.categoryOrder.reverse()
+            store.state.launchCounts[slowID] = 42
+        }
         let start = ProcessInfo.processInfo.systemUptime
         func elapsed() -> Int { Int((ProcessInfo.processInfo.systemUptime - start) * 1000) }
         let task = store.refreshApps()
@@ -43,6 +67,18 @@ enum Probe {
             precondition(entered && store.apps.count == 2)
         }
         let urls = store.visibleApps.map(\.url)
+        if Probe.classification {
+            precondition(urls == [Probe.fast] && store.apps.first { $0.id == slowID }?.category == .notes)
+            try await waitFor("automatic classification before slow metadata") {
+                store.visibleApps.first?.source == .itunes && store.visibleApps.first?.category == .dev
+            }
+            var expected = state
+            expected.inferences = store.state.inferences
+            precondition(expected == store.state && store.apps.first { $0.id == slowID }?.name == "Calculator")
+            Probe.gate.signal()
+            print("independent classification, override, hidden, order and usage passed")
+            return
+        }
         let size = store.iconSize
         let count = await withTaskGroup(of: Int.self) { group in
             for url in urls {
